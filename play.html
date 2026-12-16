@@ -26,7 +26,8 @@ button{font:inherit;border:none;cursor:pointer}
 #hpRow{padding:6px 14px;display:flex;align-items:center;gap:10px;font-size:14px}
 #hpBar{flex:1;height:16px;background:rgba(255,255,255,.15);border-radius:8px;overflow:hidden}
 #hpFill{height:100%;width:100%;background:#6EE0C0;transition:width .3s}
-#viewWrap{flex:1;position:relative;min-height:180px;margin:0 8px;border-radius:18px;overflow:hidden;background:#3A0D1E}
+#viewWrap{flex:1;position:relative;min-height:180px;margin:0 8px;border-radius:18px;overflow:hidden;background:#1A0810}
+#wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#E7CFE3;font-weight:700;font-size:15px;text-align:center;padding:10px}
 #view{position:absolute;inset:0;width:100%;height:100%;display:block}
 #msg{margin:6px 10px 0;padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.08);font-size:15px;font-weight:700;min-height:40px;line-height:1.4;text-align:center}
 #msg.alert{background:#FF5E5B;animation:blink .5s infinite alternate}
@@ -50,7 +51,7 @@ button{font:inherit;border:none;cursor:pointer}
 <body>
 <section id="join">
   <h1>🦷 みんなでみがけ！<br>ミュータンス大作戦</h1>
-  <p>ニックネームを入れて参加しよう。大きな画面に、きみの歯と名前が出るよ。</p>
+  <p>ニックネームを入れて参加しよう。大きな画面の口の中に、きみの番号の歯があるよ。</p>
   <input id="name" maxlength="6" placeholder="ニックネーム（6文字まで）" autocomplete="off">
   <button id="joinBtn">参加する</button>
   <p id="joinMsg"></p>
@@ -63,12 +64,12 @@ button{font:inherit;border:none;cursor:pointer}
     <div id="score">0<small>点</small></div>
   </div>
   <div id="hpRow"><span>🦷 歯の元気</span><div id="hpBar"><div id="hpFill"></div></div><span id="hpNum">100%</span></div>
-  <div id="viewWrap"><canvas id="view"></canvas></div>
-  <div id="msg">先生がスタートするまで、ためしに動かしてみよう</div>
+  <div id="viewWrap"><canvas id="view"></canvas><div id="wait">大きな画面とつながるのを待っています…</div></div>
+  <div id="msg">先生がスタートするまで、ためしに撃ってみよう</div>
   <div id="ctrl">
     <button class="pb" id="L">◀<small>ひだり</small></button>
     <button class="pb" id="R">▶<small>みぎ</small></button>
-    <button class="pb" id="fire">みがく<small>押しっぱなしで連射</small></button>
+    <button class="pb" id="fire">うつ<small>押しっぱなしで連射</small></button>
   </div>
   <div id="net">接続中…</div>
 </section>
@@ -77,23 +78,25 @@ button{font:inherit;border:none;cursor:pointer}
 
 <script src="vendor/peerjs.min.js"></script>
 <script src="net.js"></script>
-<script>
-(() => {
+<script type="module">
+import * as THREE from "./vendor/three.module.min.js";
+import { toothGeometry, lumpGeometry, gumGeometry, face, W } from "./tooth.js";
+
 const $ = (id) => document.getElementById(id);
 let pid = localStorage.getItem("mutans_pid");
 if (!pid) { pid = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).replace(/[^a-zA-Z0-9-]/g, ""); localStorage.setItem("mutans_pid", pid); }
 $("name").value = localStorage.getItem("mutans_name") || "";
 let lay = null, view = null, vT = 0, mySeat = -1;
-let link = null, joined = false, state = { l: false, r: false, f: false }, lastStuck = 0, myName = "";
-const __cnt = {};
-window.__pad = { get lay() { return lay; }, get seat() { return mySeat; }, get view() { return view; }, cnt: __cnt }; // テスト用
+let link = null, joined = false, state = { l: false, r: false, f: false }, lastGerms = 0, myName = "";
+const cnt = {};
+window.__pad = { get lay() { return lay; }, get seat() { return mySeat; }, get view() { return view; }, cnt }; // テスト用
 
 function status(s) {
   $("net").textContent = { ok: "🟢 つながっています", lost: "🔴 つなぎ直しています…", connecting: "🟡 つないでいます…", noroom: "🔴 部屋が見つかりません。先生の画面のQRを読み直してね" }[s] || s;
   if (s === "noroom" && !joined) $("joinMsg").textContent = "部屋が見つかりません。先生の画面のQRコードを読み直してください。";
 }
 function onMsg(m) {
-  __cnt[m.t] = (__cnt[m.t] || 0) + 1;
+  cnt[m.t] = (cnt[m.t] || 0) + 1;
   if (m.t === "connected") { if (joined) link.send({ t: "join", name: myName }); return; }
   if (m.t === "wait") { $("msg").textContent = "先生の画面が開くのを待っています…"; return; }
   if (m.t === "full") {
@@ -101,42 +104,38 @@ function onMsg(m) {
     if (!joined || $("seat").textContent === "-") { showJoin(); $("joinMsg").textContent = txt; }
     return;
   }
-  if (m.t === "lay") { lay = m; return; }
+  if (m.t === "lay") { if (!lay || JSON.stringify(lay.teeth) !== JSON.stringify(m.teeth)) { lay = m; buildTeeth(); } return; }
   if (m.t === "v") { view = m; vT = performance.now(); return; }
-  if (m.t === "seat") { mySeat = m.seat - 1; $("seat").textContent = m.seat; $("seat").style.background = `hsl(${m.hue},85%,60%)`; $("myname").textContent = m.name; return; }
+  if (m.t === "seat") { mySeat = m.seat - 1; $("seat").textContent = m.seat; $("seat").style.background = `hsl(${m.hue},85%,60%)`; $("myname").textContent = m.name; placeCamera(); return; }
   if (m.t === "hit") { if (navigator.vibrate) navigator.vibrate([60, 40, 60]); return; }
   if (m.t === "st") {
     const me = m.p[pid]; if (!me) return;
-    const [seat, hp, score, stuck, tartar] = me;
-    $("seat").textContent = seat; mySeat = seat - 1; $("score").firstChild.nodeValue = score;
+    const [seat, hp, score, germs, tartar] = me;
+    if (seat - 1 !== mySeat) { mySeat = seat - 1; $("seat").textContent = seat; placeCamera(); }
+    $("score").firstChild.nodeValue = score;
     $("hpFill").style.width = hp + "%"; $("hpNum").textContent = hp + "%";
     $("hpFill").style.background = hp > 70 ? "#6EE0C0" : hp > 40 ? "#FFD84A" : "#FF5E5B";
     const msg = $("msg"); msg.className = "";
-    $("fire").classList.toggle("scrub", stuck > 0);
-    $("fire").firstChild.nodeValue = stuck > 0 ? "連打！" : "みがく";
-    if (m.ph === "lobby") msg.textContent = "先生がスタートするまで、ためしに動かしてみよう";
+    if (m.ph === "lobby") msg.textContent = "先生がスタートするまで、ためしに撃ってみよう";
     else if (m.ph === "intro") msg.textContent = "もうすぐ始まるよ！ " + m.w;
     else if (m.ph === "break") msg.textContent = "ステージクリア！ 大きな画面を見よう";
-    else if (m.ph === "dentist") msg.textContent = "🦷 歯医者さんタイム！ 歯石が取れたよ";
     else if (m.ph === "result") msg.textContent = "ゲーム終了！ 大きな画面で結果を見よう";
-    else if (stuck > 0) { msg.textContent = `きみの歯に菌が${stuck}ぴき！「連打！」ボタンを連打してみがき落とせ！`; msg.className = "alert"; }
-    else if (tartar > 0) { msg.textContent = `歯石が${tartar}個…歯ブラシでは取れない。みんなで菌をたおして歯医者さんゲージをためよう`; msg.className = "hard"; }
-    else msg.textContent = (m.sh ? "🛡️ フッ素バリア中！ " : "") + `のこり${m.tl}秒　◀ ▶ でねらって、みがく！`;
-    if (stuck > lastStuck && navigator.vibrate) navigator.vibrate(80);
-    lastStuck = stuck;
+    else if (germs > 0) { msg.textContent = `菌が${germs}ぴき！ 照準を合わせて撃て！（7秒で歯石になる）`; msg.className = "alert"; }
+    else if (tartar > 0) msg.textContent = (m.sh ? "🛡️ フッ素バリア中！ " : "") + `のこり${m.tl}秒　歯石の点数をねらい撃ち！`;
+    else msg.textContent = (m.sh ? "🛡️ フッ素バリア中！ " : "") + `のこり${m.tl}秒　ピカピカ！ 次の歯石を待とう`;
+    if (germs > lastGerms && navigator.vibrate) navigator.vibrate(80);
+    lastGerms = germs;
     if (m.ph !== "result") $("overlay").classList.remove("show");
     return;
   }
   if (m.t === "result") {
     const o = $("overlay");
-    o.innerHTML = `<h2>${m.win ? "🎉 クリア！" : "おつかれさま！"}</h2><p>きみの点数</p><div class="big">${m.score}点</div><p>クラスで ${m.rank}位 / ${m.of}人<br>歯の元気 ${m.hp}%　・　チームの点数 ${m.team}点</p><p style="margin-top:10px">今日から、寝る前の歯みがきもがんばろう！</p>`;
+    o.innerHTML = `<h2>${m.win ? "🎉 クリア！" : "おつかれさま！"}</h2><p>きみの点数</p><div class="big">${m.score}点</div><p>クラスで ${m.rank}位 / ${m.of}人<br>歯の元気 ${m.hp}%　・　チームの点数 ${m.team}点</p><p style="margin-top:10px">歯石は歯ブラシでは取れないよ。毎日の歯みがきで、歯石を作らないようにしよう！</p>`;
     o.classList.add("show");
   }
 }
 function showJoin() { $("join").style.display = "flex"; $("pad").style.display = "none"; }
-function startLink() { if (!link) link = Net.player(pid, onMsg, status); }
-startLink();
-
+link = Net.player(pid, onMsg, status);
 $("joinBtn").onclick = () => {
   myName = $("name").value.trim().slice(0, 6) || "なまえなし";
   localStorage.setItem("mutans_name", myName);
@@ -156,133 +155,140 @@ function bind(id, key, onDown) {
 }
 bind("L", "l"); bind("R", "r");
 bind("fire", "f", () => link && link.send({ t: "b" }));
-// キーボードでも（パソコンでのテスト用）
 const KEYS = { ArrowLeft: "l", ArrowRight: "r", " ": "f", z: "f" };
 addEventListener("keydown", (e) => { const k = KEYS[e.key]; if (!k || e.repeat || !joined) return; e.preventDefault(); state[k] = true; if (k === "f") link.send({ t: "b" }); send(); });
 addEventListener("keyup", (e) => { const k = KEYS[e.key]; if (!k || !joined) return; state[k] = false; send(); });
 setInterval(() => { if (joined) send(); }, 1000);
+document.addEventListener("visibilitychange", () => { if (document.hidden) { state = { l: false, r: false, f: false }; send(); } });
 
-// ---------- 自分のまわりの映像 ----------
-const cv = $("view"), cx2 = cv.getContext("2d");
-function sizeCanvas() { const r = cv.getBoundingClientRect(); const d = Math.min(devicePixelRatio || 1, 2); if (cv.width !== Math.round(r.width * d) || cv.height !== Math.round(r.height * d)) { cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); } cx2.setTransform(d, 0, 0, d, 0, 0); return [r.width, r.height]; }
-function rrect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
-function germ(c, x, y, r, power, t) {
-  c.save(); c.translate(x, y); c.beginPath();
-  for (let i = 0; i <= 9; i++) { const a = i / 9 * Math.PI * 2; const rr = r + Math.sin(a * 3 + t * 5) * r * 0.12; i ? c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : c.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
-  c.closePath(); c.fillStyle = power ? "#9B5DE5" : "#4CC36A"; c.fill(); c.lineWidth = 2; c.strokeStyle = "rgba(0,0,0,.35)"; c.stroke();
-  c.fillStyle = "#fff"; c.beginPath(); c.arc(-r * .35, -r * .1, r * .28, 0, 7); c.arc(r * .35, -r * .1, r * .28, 0, 7); c.fill();
-  c.fillStyle = "#111"; c.beginPath(); c.arc(-r * .32, -r * .05, r * .13, 0, 7); c.arc(r * .38, -r * .05, r * .13, 0, 7); c.fill();
-  c.strokeStyle = "#111"; c.lineWidth = Math.max(1.5, r * .12); c.beginPath(); c.moveTo(-r * .6, -r * .5); c.lineTo(-r * .15, -r * .32); c.moveTo(r * .6, -r * .5); c.lineTo(r * .15, -r * .32); c.stroke();
-  if (power) { c.fillStyle = "#FFD84A"; c.beginPath(); c.moveTo(-r * .5, -r * .85); c.lineTo(-r * .3, -r * 1.25); c.lineTo(0, -r * .95); c.lineTo(r * .3, -r * 1.25); c.lineTo(r * .5, -r * .85); c.closePath(); c.fill(); }
-  c.restore();
+// ---------- 3D（自分の歯を正面から見る） ----------
+const canvas = $("view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.NeutralToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1a0810);
+const camera = new THREE.PerspectiveCamera(46, 1, 0.05, 80);
+scene.add(new THREE.HemisphereLight(0xffe8e8, 0x502030, 1.1));
+const key = new THREE.DirectionalLight(0xfff6ea, 2.4); key.position.set(-3, 6, 10); scene.add(key);
+const fill = new THREE.PointLight(0xffb0b0, 18, 12); fill.position.set(0, 0, 3); scene.add(fill);
+
+const M = {
+  enamel: new THREE.MeshPhysicalMaterial({ color: 0xf6f1e3, roughness: 0.28, clearcoat: 0.7, clearcoatRoughness: 0.15, sheen: 0.3, sheenColor: 0xfff4e0 }),
+  gum: new THREE.MeshPhysicalMaterial({ color: 0xec7a88, roughness: 0.45, clearcoat: 0.4 }),
+  mouth: new THREE.MeshStandardMaterial({ color: 0x5a1220, roughness: 0.6, side: THREE.BackSide }),
+  tongue: new THREE.MeshPhysicalMaterial({ color: 0xd85d6c, roughness: 0.5, clearcoat: 0.3 }),
+  tartar: new THREE.MeshStandardMaterial({ color: 0xccad62, roughness: 0.85 }),
+  germ: new THREE.MeshPhysicalMaterial({ color: 0x4ccc66, roughness: 0.35, clearcoat: 0.5 }),
+  germP: new THREE.MeshPhysicalMaterial({ color: 0x9b5de5, roughness: 0.35, clearcoat: 0.5 }),
+  eyeW: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 }),
+  eyeB: new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.2 }),
+  sugar: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, emissive: 0x333333 }),
+  star: new THREE.MeshStandardMaterial({ color: 0xffd84a, roughness: 0.4, emissive: 0x806010 }),
+};
+const geoTooth = [0, 1, 2, 3, 4, 5].map((k) => toothGeometry(THREE, k));
+const geoLump = lumpGeometry(THREE, 7, 0.35), geoGerm = lumpGeometry(THREE, 3, 0.18);
+const geoSphere = new THREE.SphereGeometry(0.5, 24, 16), geoRing = new THREE.TorusGeometry(0.5, 0.07, 10, 48);
+// 口の中（奥の壁・舌）
+const back = new THREE.Mesh(geoSphere, M.mouth); back.position.set(0, 0, -5.5); back.scale.set(17, 8.5, 9); scene.add(back);
+const tongue = new THREE.Mesh(geoSphere, M.tongue); tongue.position.set(0, -1.75, -3.4); tongue.scale.set(7.2, 1.6, 6.5); scene.add(tongue);
+
+const teethGroup = new THREE.Group(); scene.add(teethGroup);
+let T = []; // { k, upper, mesh, basis(Matrix4), n3 }
+const U2T = (x, y, z) => new THREE.Vector3(x / 1000, y / 1000, -z / 1000); // Unity の座標 → three.js
+function buildTeeth() {
+  teethGroup.clear(); T = [];
+  for (const [k, up, x, y, z, nx, nz, hue, num] of lay.teeth) {
+    const upper = up === 1; const n3 = new THREE.Vector3(nx / 1000, 0, -nz / 1000).normalize();
+    const yA = new THREE.Vector3(0, upper ? -1 : 1, 0), zA = n3.clone().negate(), xA = new THREE.Vector3().crossVectors(yA, zA);
+    const m = new THREE.Matrix4().makeBasis(xA, yA, zA).setPosition(U2T(x, y, z));
+    const mesh = new THREE.Mesh(geoTooth[k], M.enamel.clone()); mesh.matrixAutoUpdate = false; mesh.matrix.copy(m); teethGroup.add(mesh);
+    T.push({ k, upper, mesh, m, n3, hue, num });
+  }
+  // 歯ぐき（上下の列ごと）
+  for (const upper of [true, false]) {
+    const row = T.filter((t) => t.upper === upper).sort((a, b) => a.m.elements[12] - b.m.elements[12]);
+    const xs = row.map((t) => t.m.elements[12]), ws = row.map((t) => W[t.k]);
+    const g = new THREE.Mesh(gumGeometry(THREE, xs, ws, upper ? -1 : 1, (x) => 0.045 * x * x, 1.2), M.gum);
+    g.position.set(0, row[0].m.elements[13], 0); teethGroup.add(g);
+  }
+  $("wait").style.display = "none";
+  placeCamera();
 }
-function star(c, x, y, r) { c.save(); c.translate(x, y); c.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2; const rr = i % 2 ? r * .45 : r; c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } c.closePath(); c.fillStyle = "#FFD84A"; c.fill(); c.restore(); }
-function bossBlob(c, x, y, r, t) {
-  c.save(); c.translate(x, y); c.beginPath();
-  for (let i = 0; i <= 14; i++) { const a = i / 14 * Math.PI * 2; const rr = r + Math.sin(a * 4 + t * 3) * r * 0.06; i ? c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : c.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
-  c.closePath(); c.fillStyle = "#C8C46A"; c.fill(); c.lineWidth = 3; c.strokeStyle = "#7D7A2E"; c.stroke();
-  c.fillStyle = "#fff"; c.beginPath(); c.arc(-r * .32, -r * .12, r * .2, 0, 7); c.arc(r * .32, -r * .12, r * .2, 0, 7); c.fill();
-  c.fillStyle = "#111"; c.beginPath(); c.arc(-r * .28, -r * .08, r * .09, 0, 7); c.arc(r * .36, -r * .08, r * .09, 0, 7); c.fill();
-  c.fillStyle = "#FFD84A"; c.beginPath(); c.moveTo(-r * .5, -r * .7); c.lineTo(-r * .45, -r * 1.15); c.lineTo(-r * .2, -r * .9); c.lineTo(0, -r * 1.25); c.lineTo(r * .2, -r * .9); c.lineTo(r * .45, -r * 1.15); c.lineTo(r * .5, -r * .7); c.closePath(); c.fill();
-  c.restore();
+function faceW(t, u, v, lift) { const p = face(t.k, t.upper ? u : -u, v, lift); return new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(t.m); }
+function placeCamera() {
+  const t = T[mySeat]; if (!t) return;
+  const target = faceW(t, 0, 0.42, 0);
+  camera.position.copy(target).addScaledVector(t.n3, 3.3).add(new THREE.Vector3(0, t.upper ? -0.35 : 0.35, 0));
+  camera.lookAt(target);
 }
-// 自分の歯のうしろから、口の奥（まん中）を見る視点で描く
+// 数字の札（歯石の点数）
+const numTex = {};
+function numSprite(n) {
+  if (!numTex[n]) {
+    const c = document.createElement("canvas"); c.width = 128; c.height = 128; const g = c.getContext("2d");
+    g.fillStyle = n >= 50 ? "rgba(150,20,30,.9)" : n >= 30 ? "rgba(170,80,0,.9)" : "rgba(60,40,10,.85)"; g.beginPath(); g.arc(64, 64, 60, 0, 7); g.fill();
+    g.lineWidth = 6; g.strokeStyle = "rgba(255,255,255,.85)"; g.stroke();
+    g.fillStyle = "#FFF3B0"; g.font = "bold 64px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(n), 64, 68);
+    numTex[n] = new THREE.CanvasTexture(c); numTex[n].colorSpace = THREE.SRGBColorSpace;
+  }
+  return new THREE.Sprite(new THREE.SpriteMaterial({ map: numTex[n], depthTest: false }));
+}
+// 使い回しの入れ物（毎フレーム作り直さない）
+function pool(make) { const items = []; let used = 0; return { begin() { used = 0; }, get() { if (used >= items.length) { const o = make(); scene.add(o); items.push(o); } const o = items[used++]; o.visible = true; return o; }, end() { for (let i = used; i < items.length; i++) items[i].visible = false; } }; }
+const tartars = pool(() => { const g = new THREE.Group(); const m = new THREE.Mesh(geoLump, M.tartar); g.add(m); g.userData.m = m; return g; });
+const labels = {}; const labelPool = (n) => (labels[n] ||= pool(() => { const s = numSprite(n); s.renderOrder = 5; return s; }));
+const germs = pool(() => {
+  const g = new THREE.Group(); const body = new THREE.Mesh(geoGerm, M.germ); g.add(body); g.userData.body = body;
+  for (const sx of [-0.17, 0.17]) { const e = new THREE.Mesh(geoSphere, M.eyeW); e.position.set(sx, 0.1, 0.36); e.scale.setScalar(0.3); const p = new THREE.Mesh(geoSphere, M.eyeB); p.position.set(-sx * 0.6, -0.05, 0.4); p.scale.setScalar(0.5); e.add(p); g.add(e); }
+  return g;
+});
+const items = pool(() => new THREE.Mesh(geoSphere, M.sugar));
+const rings = pool(() => new THREE.Mesh(geoRing, new THREE.MeshBasicMaterial({ color: 0xffffff })));
+const bubbles = pool(() => new THREE.Mesh(geoSphere, new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, clearcoat: 1, transmission: 0.2, emissive: 0x223344 })));
+const SLOT_U = [-0.6, 0, 0.6], SLOT_V = [0.1, 0.32, 0.1];
+const hpColor = (hp) => hp > 70 ? 0xfffaf0 : hp > 40 ? 0xfff0b8 : hp > 15 ? 0xd9ad6c : 0x80603e;
+
+function resize() { const r = canvas.getBoundingClientRect(); if (!r.width) return; renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); }
+addEventListener("resize", resize);
 function frame() {
   requestAnimationFrame(frame);
   if ($("pad").style.display !== "flex") return;
-  const [CW, CH] = sizeCanvas(); const c = cx2; const now = performance.now();
-  c.fillStyle = "#2A0C1C"; c.fillRect(0, 0, CW, CH);
-  if (!lay || mySeat < 0 || !lay.seats[mySeat]) { c.fillStyle = "#E7CFE3"; c.font = "700 16px sans-serif"; c.textAlign = "center"; c.fillText("大きな画面とつながるのを待っています…", CW / 2, CH / 2); return; }
-  const S = lay.seats[mySeat]; const a0 = S[0] / 1000, T = lay.T / 1000;
-  // カメラ：自分の歯の少し後ろ・少し上から、口のまん中に向けて見下ろす
-  const CAMY = 1.2, HC = 0.55, PS = 38 * Math.PI / 180, cps = Math.cos(PS), sps = Math.sin(PS);
-  const rot = Math.PI / 2 - a0, cr = Math.cos(rot), sr = Math.sin(rot);
-  const F = Math.min(CH * 0.8, CW * 1.1, CW * 0.13 / Math.max(T, 0.05));
-  const ox = CW / 2; let oy = 0;
-  const P = (x, y, h = 0) => { const lx = x * cr - y * sr, ly = x * sr + y * cr, fd = CAMY - ly, d = fd * cps + (HC - h) * sps; if (d < 0.07) return null; const yc = (h - HC) * cps + fd * sps; return { x: ox + lx * F / d, y: oy - yc * F / d, k: F / d, d }; };
-  { const t = P(Math.cos(a0), Math.sin(a0)); oy = CH * 0.88 - t.y; }
-  const dt = Math.min(0.15, (now - vT) / 1000);
-  const shield = view && view.sd;
-  // 口の奥（上）と床（下）
-  const hz = oy - sps / cps * F; // 地平線
-  const sky = c.createLinearGradient(0, 0, 0, CH); sky.addColorStop(0, "#14060F"); sky.addColorStop(Math.max(0, Math.min(1, hz / CH + 0.05)), "#3A0D1E"); sky.addColorStop(1, "#5A1830");
-  c.fillStyle = sky; c.fillRect(0, 0, CW, CH);
-  c.beginPath(); let first = true;
-  for (let i = 0; i <= 72; i++) { const a = i / 72 * Math.PI * 2; const p = P(Math.cos(a) * 1.22, Math.sin(a) * 1.22); if (!p) continue; first ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y); first = false; }
-  c.closePath();
-  const cc = P(0, 0) || { x: ox, y: CH * 0.4, k: F };
-  const fl = c.createRadialGradient(cc.x, cc.y, 4, cc.x, cc.y + CH * 0.3, CH * 0.9); fl.addColorStop(0, "#2A0714"); fl.addColorStop(0.35, "#7A1E3A"); fl.addColorStop(1, "#B0486A");
-  c.fillStyle = fl; c.fill();
-  // 歯ぐき（遠いほど細く）
-  c.lineCap = "round"; c.strokeStyle = shield ? "#9FD3FF" : "#F2A3B3";
-  const up = lay.seats.filter((x) => x[1] > 0), lo = lay.seats.filter((x) => x[1] < 0);
-  [up, lo].forEach((list) => {
-    if (!list.length) return; const f = list[0], l = list[list.length - 1];
-    let a1 = f[0] / 1000 - f[1] / 1000 * 0.6, a2 = l[0] / 1000 + l[1] / 1000 * 0.6; if (a1 > a2) [a1, a2] = [a2, a1];
-    let prev = null; const n = 72;
-    for (let i = 0; i <= n; i++) { const a = a1 + (a2 - a1) * i / n; const p = P(Math.cos(a), Math.sin(a)); if (p && prev) { c.lineWidth = T * 1.25 * (p.k + prev.k) / 2; c.beginPath(); c.moveTo(prev.x, prev.y); c.lineTo(p.x, p.y); c.stroke(); } prev = p; }
-  });
-  const ts = {}; if (view) view.ts.forEach((x) => (ts[x[0]] = x));
-  const items = []; // 奥から順に描くために、深さ d をつけて集める
-  const push = (d, f) => items.push({ d, f });
-  // 歯と歯ブラシ
-  lay.seats.forEach((st, j) => {
-    const b = st[0] / 1000; const p = P(Math.cos(b), Math.sin(b)); if (!p) return;
-    if (p.x < -200 || p.x > CW + 200) return;
-    const info = ts[j] || [j, 100, [], 0, 0, 1]; const hp = info[1]; const me = j === mySeat; const hue = st[2];
-    push(p.d, () => {
-      const tw = T * p.k, th = T * 1.2 * p.k, x0 = p.x - tw / 2, y0 = p.y - th * 0.8;
-      c.fillStyle = "rgba(0,0,0,.3)"; rrect(c, x0 + tw * 0.06, y0 + th * 0.1, tw, th, tw * 0.3); c.fill();
-      c.fillStyle = hp > 70 ? "#FFFFFF" : hp > 40 ? "#FFF1A8" : hp > 15 ? "#D9A066" : "#7A4A2A";
-      c.strokeStyle = me ? "#FFD84A" : `hsl(${hue},85%,60%)`; c.lineWidth = Math.max(1.5, (me ? 0.022 : 0.012) * p.k);
-      rrect(c, x0, y0, tw, th, tw * 0.3); c.fill(); c.stroke();
-      c.fillStyle = "rgba(255,255,255,.55)"; rrect(c, x0 + tw * 0.14, y0 + th * 0.1, tw * 0.18, th * 0.45, tw * 0.09); c.fill();
-      if (hp <= 15) { c.fillStyle = "#2A1208"; c.beginPath(); c.ellipse(p.x, y0 + th * 0.45, tw * .18, th * .16, 0, 0, 7); c.fill(); }
-      for (let k = 0; k < info[3]; k++) { c.fillStyle = "#9AA0A6"; c.beginPath(); c.arc(x0 + tw * 0.14 + k * tw * 0.18, y0 + th * 0.92, tw * .13, 0, 7); c.fill(); }
-      if (tw > 9) { c.fillStyle = hp > 15 ? "#2A1530" : "#fff"; c.font = `700 ${Math.round(tw * .46)}px sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(j + 1), p.x, y0 + th * 0.52); }
-      if (me) { c.font = "700 14px sans-serif"; c.textAlign = "center"; c.textBaseline = "top"; const ly = Math.min(y0 + th + 4, CH - 18); c.lineWidth = 4; c.strokeStyle = "#2A0C1C"; c.strokeText("▲ きみの歯", p.x, ly); c.fillStyle = "#FFD84A"; c.fillText("▲ きみの歯", p.x, ly); }
-    });
-    // ついている菌（歯の内側）
-    info[2].forEach((code, k) => {
-      const a = b + (k - (info[2].length - 1) / 2) * 0.05; const g = P(Math.cos(a) * (1 - T * 0.8), Math.sin(a) * (1 - T * 0.8), 0.03); if (!g) return;
-      push(g.d, () => germ(c, g.x, g.y, (code >= 20 ? 0.045 : 0.035) * g.k, code >= 20, now / 300 + k));
-    });
-    // 歯ブラシ砲
-    const sa = b + (info[4] / 1000) * (st[1] / 1000), rr0 = 1 - T * 1.05;
-    const q = P(Math.cos(sa) * rr0, Math.sin(sa) * rr0, 0.03), qg = P(Math.cos(sa) * rr0, Math.sin(sa) * rr0); if (!q) return;
-    push(me ? 0 : q.d, () => { // 自分の歯ブラシは、いつもいちばん手前に描く
-      const pr = T * (me ? 0.3 : 0.27) * q.k;
-      if (qg) { c.fillStyle = "rgba(20,0,10,.35)"; c.beginPath(); c.ellipse(qg.x, qg.y, pr, pr * 0.35, 0, 0, 7); c.fill(); }
-      const ang = Math.atan2(cc.y - q.y, cc.x - q.x);
-      c.save(); c.translate(q.x, q.y); c.rotate(ang);
-      c.fillStyle = `hsl(${hue},85%,60%)`; c.beginPath(); c.arc(0, 0, pr, 0, 7); c.fill();
-      if (me) { c.lineWidth = 3; c.strokeStyle = "#fff"; c.stroke(); }
-      c.fillStyle = "#fff"; c.beginPath(); c.moveTo(pr * 1.45, 0); c.lineTo(pr * .45, -pr * .5); c.lineTo(pr * .45, pr * .5); c.closePath(); c.fill();
-      c.restore();
-    });
-    // ねらいの点線（自分だけ）：泡が飛ぶ道すじ
-    if (me) for (let i = 1; i <= 7; i++) { const f = i / 8; const x = Math.cos(sa) * rr0 * (1 - f * 0.76), y = Math.sin(sa) * rr0 * (1 - f * 0.76); const h = Math.sin(f * Math.PI) * 0.16 + 0.03; const g = P(x, y, h); if (!g) continue; push(0.0001, () => { c.fillStyle = "rgba(255,216,74,.6)"; c.beginPath(); c.arc(g.x, g.y, Math.max(1.5, 0.006 * g.k), 0, 7); c.fill(); }); }
-  });
-  if (view) {
-    const mv = (e) => [e[0] / 1000 + e[2] / 1000 * dt, e[1] / 1000 + e[3] / 1000 * dt];
-    view.u.forEach((e) => { const [x, y] = mv(e); const p = P(x, y, 0.04); if (!p) return; push(p.d, () => { const h = 0.022 * p.k; c.fillStyle = "#fff"; rrect(c, p.x - h, p.y - h, h * 2, h * 2, h * .3); c.fill(); }); });
-    view.st.forEach((e) => { const [x, y] = mv(e); const p = P(x, y, 0.06); if (!p) return; push(p.d, () => star(c, p.x, p.y, 0.04 * p.k)); });
-    view.g.forEach((e, k) => { const [x, y] = mv(e); const p = P(x, y, 0.04), s = P(x, y); if (!p) return; const r = (e[4] ? 0.05 : 0.036) * p.k; push(p.d, () => { if (s) { c.fillStyle = "rgba(20,0,10,.35)"; c.beginPath(); c.ellipse(s.x, s.y, r, r * 0.3, 0, 0, 7); c.fill(); } germ(c, p.x, p.y, r, !!e[4], now / 300 + k); }); });
-    view.s.forEach((e) => { const [x, y] = mv(e); if (Math.hypot(x, y) < 0.05) return; const h = (e[5] || 30) / 1000; const p = P(x, y, h), s = P(x, y); if (!p) return; push(p.d, () => { const r = Math.max(2, 0.017 * p.k); if (s) { c.fillStyle = "rgba(20,0,10,.3)"; c.beginPath(); c.ellipse(s.x, s.y, r * 0.8, r * 0.25, 0, 0, 7); c.fill(); } c.beginPath(); c.arc(p.x, p.y, r, 0, 7); c.fillStyle = "rgba(255,255,255,.95)"; c.fill(); c.lineWidth = Math.max(1.5, r * 0.3); c.strokeStyle = `hsl(${e[4]},85%,60%)`; c.stroke(); c.fillStyle = "#fff"; c.beginPath(); c.arc(p.x - r * .35, p.y - r * .35, r * .3, 0, 7); c.fill(); }); });
-    if (view.b) {
-      const b = view.b, br = b[0] / 1000, p = P(0, 0, -0.06);
-      if (p) push(p.d, () => bossBlob(c, p.x, p.y, br * p.k, now / 1000));
-      (b[3] || []).forEach((oa) => { const a = oa / 1000 + b[2] / 1000; const q = P(Math.cos(a) * br * 1.45, Math.sin(a) * br * 1.45, 0.02); if (q) push(q.d, () => { const h = 0.02 * q.k; c.fillStyle = "#fff"; rrect(c, q.x - h, q.y - h, h * 2, h * 2, h * .3); c.fill(); }); });
+  resize();
+  const now = performance.now(), dt = Math.min(0.15, (now - vT) / 1000);
+  tartars.begin(); germs.begin(); items.begin(); rings.begin(); bubbles.begin(); Object.values(labels).forEach((p) => p.begin());
+  if (view && T.length) {
+    for (const [idx, hp, cur, G, TT, IT] of view.T) {
+      const t = T[idx]; if (!t) continue;
+      t.mesh.material.color.setHex(hpColor(hp));
+      if (view.sd) t.mesh.material.color.lerp(new THREE.Color(0xb0dcff), 0.4);
+      for (const [slot, value, h, max] of TT) {
+        const pos = faceW(t, SLOT_U[slot], SLOT_V[slot], 0.06); const s = (0.26 + value * 0.0024) * (0.75 + 0.25 * h / max);
+        const g = tartars.get(); g.position.copy(pos); g.lookAt(pos.clone().add(t.n3)); g.scale.set(s * 1.25, s * 0.8, s * 0.7);
+        const lb = labelPool(value).get(); lb.position.copy(pos).addScaledVector(t.n3, 0.3); lb.scale.setScalar(0.17 + value * 0.0012);
+      }
+      for (const [u, v, power, sc] of G) {
+        const pos = faceW(t, u / 1000, v / 1000, 0.14); const g = germs.get();
+        g.position.copy(pos).add(new THREE.Vector3(Math.sin(now / 330 + u) * 0.03, Math.sin(now / 250 + v) * 0.03, 0));
+        g.lookAt(camera.position); g.rotateZ(Math.sin(now / 200 + u) * 0.2);
+        const s = (power ? 0.5 : 0.38) * sc / 1000; g.scale.set(s * (1 + Math.sin(now / 120) * 0.06), s * (1 - Math.sin(now / 120) * 0.06), s);
+        g.userData.body.material = power ? M.germP : M.germ;
+      }
+      for (const [type, u, v] of IT) { const o = items.get(); o.material = type ? M.star : M.sugar; o.position.copy(faceW(t, u / 1000, v / 1000, 0.2)); o.scale.setScalar(type ? 0.32 : 0.3); o.rotation.y = now / 400; }
+      if (cur > -9000) {
+        const r = rings.get(); const p = faceW(t, cur / 1000, 0.45, 0.12); r.position.copy(p); r.lookAt(camera.position);
+        const me = idx === mySeat; r.scale.setScalar((me ? 0.46 : 0.36) * (1 + Math.sin(now / 160) * 0.05));
+        r.material.color.setHSL((T[idx].hue >= 0 ? T[idx].hue : 0) / 360, 0.9, me ? 0.6 : 0.55);
+      }
+    }
+    for (const [x, y, z, vx, vy, vz, hue] of view.B) {
+      const b = bubbles.get(); b.position.copy(U2T(x + vx * dt, y + vy * dt, z + vz * dt)); b.scale.setScalar(0.26);
+      b.material.emissive.setHSL(hue / 360, 0.6, 0.18);
     }
   }
-  items.sort((a, b) => b.d - a.d).forEach((o) => o.f());
-  if (view && view.b) { c.fillStyle = "rgba(0,0,0,.45)"; rrect(c, 10, 6, CW - 20, 22, 8); c.fill(); c.fillStyle = "#FF5E5B"; rrect(c, 13, 9, (CW - 26) * view.b[1] / 100, 16, 6); c.fill(); c.fillStyle = "#fff"; c.font = "700 12px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(`歯垢キング のこり${view.b[1]}%　ねらって撃て！`, CW / 2, 17); }
-  if (shield) { c.fillStyle = "#9FD3FF"; c.font = "700 15px sans-serif"; c.textAlign = "left"; c.textBaseline = "top"; c.fillText("🛡️ フッ素バリア中", 12, view && view.b ? 34 : 10); }
+  tartars.end(); germs.end(); items.end(); rings.end(); bubbles.end(); Object.values(labels).forEach((p) => p.end());
+  renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
-
-document.addEventListener("visibilitychange", () => { if (document.hidden) { state = { l: false, r: false, f: false }; send(); } });
-})();
 </script>
 </body>
 </html>

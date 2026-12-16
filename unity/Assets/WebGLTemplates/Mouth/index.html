@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>みんなでみがけ！ミュータンス大作戦（先生用の画面）</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1A0810;color:#fff;font-family:"BIZ UDPGothic","Hiragino Sans","Meiryo",system-ui,sans-serif}
+#unity-canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block;background:#1A0810}
+.layer{position:fixed;inset:0;pointer-events:none}
+#loading{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#1A0810;z-index:20}
+#loading .bar{width:min(60vw,520px);height:14px;border-radius:7px;background:rgba(255,255,255,.15);overflow:hidden}
+#loading .bar i{display:block;height:100%;width:0;background:#6EE0C0}
+#lobby{display:flex;align-items:center;justify-content:flex-end;padding-right:3vw}
+#lobbyBox{pointer-events:auto;text-align:center;color:#2A1530;background:rgba(255,255,255,.95);border-radius:24px;padding:16px 20px;width:min(36vh,400px);box-shadow:0 10px 40px rgba(0,0,0,.45)}
+#lobbyBox h1{margin:2px 0 4px;font-size:clamp(18px,2.8vh,30px);line-height:1.25}
+#qr{width:min(22vh,220px);height:min(22vh,220px);margin:4px auto;display:block;image-rendering:pixelated}
+#url{font-size:11px;word-break:break-all;color:#555;background:#F4EEF5;border-radius:8px;padding:4px 6px;margin:4px 0}
+#room{font-size:clamp(18px,3vh,30px);font-weight:700;color:#E2456B}
+#count{font-size:clamp(16px,2.4vh,24px);font-weight:700;margin:4px 0}
+.row{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin:6px 0}
+button{font:inherit;font-weight:700;border:0;border-radius:999px;padding:8px 14px;cursor:pointer;background:#F0E4F2;color:#2A1530}
+button.on{background:#2A1530;color:#fff}
+#startBtn{background:#FF5E5B;color:#fff;font-size:clamp(16px,2.6vh,24px);padding:10px 26px}
+#startBtn:disabled{opacity:.4;cursor:default}
+#names{max-height:16vh;overflow:auto;font-size:13px;text-align:left;display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
+#names span{border-radius:6px;padding:2px 6px;color:#fff;font-weight:700}
+#mode{font-size:12px;color:#777}
+#tl,#tr{position:fixed;top:12px;text-shadow:0 2px 6px rgba(0,0,0,.7);font-weight:700}
+#tl{left:18px}#tr{right:18px;text-align:right}
+.big{font-size:clamp(26px,5vh,54px);color:#FFD84A}
+.mid{font-size:clamp(16px,2.8vh,28px)}
+#bottom{position:fixed;left:18px;right:18px;bottom:12px;display:flex;justify-content:space-between;align-items:flex-end;font-weight:700;text-shadow:0 2px 6px rgba(0,0,0,.7)}
+#bossBar{position:fixed;left:50%;top:14px;transform:translateX(-50%);width:min(44vw,560px);text-align:center;font-weight:700;display:none}
+#bossBar .bar{height:16px;border-radius:8px;background:rgba(0,0,0,.5);overflow:hidden;margin-top:4px}
+#bossBar .bar i{display:block;height:100%;background:#FF5E5B;width:100%}
+#panel{display:none;align-items:center;justify-content:center}
+#panel.show{display:flex}
+#panelBox{pointer-events:auto;background:rgba(255,255,255,.96);color:#2A1530;border-radius:24px;padding:24px 32px;max-width:min(90vw,860px);max-height:90vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.45)}
+#panelBox h2{margin:0 0 8px;font-size:clamp(22px,4vh,40px)}
+#panelBox p{font-size:clamp(15px,2.4vh,22px);line-height:1.6;margin:6px 0}
+.stats{display:flex;gap:28px;flex-wrap:wrap;margin:8px 0}
+.stats b{display:block;font-size:clamp(28px,6vh,60px);color:#E2456B;line-height:1.1}
+.fact{background:#FFF3C4;border-radius:14px;padding:10px 14px;margin-top:10px;font-size:clamp(13px,2vh,18px)}
+#tools{position:fixed;right:10px;bottom:10px;display:flex;gap:6px;pointer-events:auto}
+#tools button{background:rgba(255,255,255,.14);color:#fff;font-size:12px;padding:6px 10px}
+</style>
+</head>
+<body>
+<canvas id="unity-canvas" tabindex="-1"></canvas>
+<div id="loading"><div style="font-size:22px;font-weight:700">🦷 口の中を準備しています…</div><div class="bar"><i id="prog"></i></div><div id="loadMsg" style="font-size:13px;color:#ccc"></div></div>
+
+<div class="layer" id="lobby">
+  <div id="lobbyBox">
+    <h1>🦷 みんなでみがけ！<br>ミュータンス大作戦</h1>
+    <div style="font-size:12px;color:#666">スマホでQRを読んで参加（最大30人）</div>
+    <img id="qr" alt="参加用QRコード">
+    <div id="url">準備中…</div>
+    <div id="roomWrap">部屋番号 <span id="room">----</span></div>
+    <div id="count">参加 0 / 30人</div>
+    <div id="names"></div>
+    <div class="row" id="diffRow"><button data-d="0.7">やさしい</button><button data-d="1" class="on">ふつう</button><button data-d="1.4">げきむず</button></div>
+    <div class="row"><button id="startBtn" disabled>スタート</button></div>
+    <div class="row"><button id="botBtn">ためしにCPUを5人追加</button></div>
+    <div id="mode">通信：準備中</div>
+  </div>
+</div>
+
+<div class="layer" id="hud" style="display:none">
+  <div id="tl"><div class="mid" id="wname"></div><div class="big" id="time"></div></div>
+  <div id="tr"><div class="mid">チームの点数</div><div class="big" id="team">0</div><div class="mid" id="healthy"></div></div>
+  <div id="bossBar">歯垢キング<div class="bar"><i id="bossHp"></i></div></div>
+  <div id="bottom"><div class="mid" id="hint">◀ ▶ で照準を動かして、歯石の点数をねらい撃ち！</div><div class="mid" id="shield" style="color:#9FD3FF"></div></div>
+</div>
+
+<div class="layer" id="panel"><div id="panelBox"></div></div>
+<div id="tools"><button id="fsBtn">全画面</button><button id="lobbyBtn">参加画面にもどる</button></div>
+
+<script src="vendor/peerjs.min.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="net.js"></script>
+<script>
+(() => {
+"use strict";
+const $ = (id) => document.getElementById(id);
+let unity = null, unityReady = false, net = null; const queue = [];
+const toUnity = (method, arg) => { if (unity && unityReady) unity.SendMessage("Game", method, arg); else queue.push([method, arg]); };
+
+// Unity から呼ばれる
+window.__bridge = {
+  ready() { unityReady = true; queue.splice(0).forEach(([m, a]) => unity.SendMessage("Game", m, a)); },
+  send(pid, json) { if (net) net.send(pid, JSON.parse(json)); },
+  broadcast(json) { if (net) net.broadcast(JSON.parse(json)); },
+  hud(json) { render(JSON.parse(json)); },
+};
+
+// スマホからの通信 → Unity
+function onMsg(pid, m) {
+  if (!pid || !m) return;
+  toUnity("OnNet", JSON.stringify({ pid, t: m.t, name: m.name || "", l: !!m.l, r: !!m.r, f: !!m.f }));
+}
+function onStatus(s) { $("mode").textContent = "通信：" + (net ? net.mode : "") + "　" + (s === "ok" ? "つながっています" : s === "lost" ? "つなぎ直しています…" : s); }
+
+(async () => {
+  try {
+    net = await Net.host(onMsg, onStatus);
+    $("url").textContent = net.joinUrl;
+    $("room").textContent = net.room || "なし";
+    if (!net.room) $("roomWrap").style.display = "none";
+    const qr = qrcode(0, "M"); qr.addData(net.joinUrl); qr.make(); $("qr").src = qr.createDataURL(8, 2);
+    onStatus("ok");
+  } catch (e) { $("mode").textContent = "通信の準備に失敗しました：" + e.message; }
+})();
+
+// ボタン
+document.querySelectorAll("#diffRow button").forEach((b) => b.onclick = () => { document.querySelectorAll("#diffRow button").forEach((x) => x.classList.remove("on")); b.classList.add("on"); toUnity("Cmd", "diff:" + b.dataset.d); });
+$("startBtn").onclick = () => toUnity("Cmd", "start");
+$("botBtn").onclick = () => toUnity("Cmd", "bots:5");
+$("lobbyBtn").onclick = () => toUnity("Cmd", "lobby");
+$("fsBtn").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+addEventListener("keydown", (e) => { if (e.key === "Enter" && lastPh === "lobby") toUnity("Cmd", "start"); });
+
+// 画面の文字（HUD）
+const INTRO = [
+  "歯ぐきのきわに、点数つきの<b>歯石</b>がついている！ ◀ ▶ で照準を合わせて泡を撃ち、歯石をたたき落とそう。書いてある点数がもらえるよ。歯に出てくる<b>ミュータンス菌</b>も撃って追いはらおう（7秒放っておくと新しい歯石になる）。",
+  "おやつの<b>砂糖</b>（白いかたまり）が歯につくと、菌がパワーアップ！ 先に撃ってこわそう。黄色い<b>フッ素の星</b>を撃つと、しばらく菌が出なくなる。",
+  "のどの奥に<b>歯垢キング</b>が出現！ 自分の歯に的がないときは、泡は歯垢キングへ飛んでいく。みんなで集中攻撃だ！",
+];
+let lastPh = "";
+function render(s) {
+  const ph = s.ph; const changed = ph !== lastPh; lastPh = ph;
+  $("lobby").style.display = ph === "lobby" ? "flex" : "none";
+  $("hud").style.display = ph === "lobby" || ph === "result" ? "none" : "block";
+  if (s.names) {
+    $("count").textContent = `参加 ${s.n} / 30人`; $("startBtn").disabled = !s.n;
+    if (ph === "lobby") $("names").innerHTML = s.names.map(([n, seat, hue]) => `<span style="background:hsl(${hue},70%,45%)">${seat}番 ${esc(n)}</span>`).join("");
+  }
+  if (ph !== "result" && ph !== "lobby") {
+    $("wname").textContent = s.wn; $("time").textContent = ph === "play" ? `のこり ${s.tl}秒` : "";
+    $("team").textContent = s.team; $("healthy").textContent = `健康な歯 ${s.healthy} / ${s.n}`;
+    $("shield").textContent = s.sh > 0 ? `🛡️ フッ素バリア ${s.sh}秒` : "";
+    $("bossBar").style.display = s.boss >= 0 ? "block" : "none"; if (s.boss >= 0) $("bossHp").style.width = s.boss + "%";
+  }
+  if (ph === "intro" && changed) panel(`<h2>${esc(s.wn)}</h2><p>${INTRO[s.w] || ""}</p>`);
+  else if (ph === "break" && changed) panel(`<h2>ステージクリア！</h2><p>チームの点数 <b>${s.team}</b> 点。次のステージへ…</p>`);
+  else if (ph === "result") {
+    const medal = ["🥇", "🥈", "🥉", "4位", "5位"];
+    panel(`<h2>${s.win ? "🎉 歯垢キングをたおした！ クリア！" : "⏰ 時間切れ…歯垢キングは逃げていった"}</h2>
+      <div class="stats"><div>チームの点数<b>${s.team}</b></div><div>健康な歯<b>${s.healthy}</b>/ ${s.n}本</div></div>
+      <p><b>みがき名人ランキング</b></p><p>${s.rank.map(([n, seat, sc], i) => `${medal[i]} ${esc(n)}（${seat}番） ${sc}点`).join("<br>")}</p>
+      <div class="fact">💡 80歳で自分の歯が20本以上ある人は、2022年の調査で51.6%（厚生労働省「歯科疾患実態調査」）。歯石は歯ブラシでは取れないので、歯医者さんの定期健診で取ってもらおう。毎日の歯みがきで、歯石を作らないことが100歳まで歯を守るカギです。</div>
+      <p style="font-size:14px;color:#777">右下の「参加画面にもどる」で、もう一度あそべます。</p>`);
+  } else if (ph === "play" || ph === "lobby") $("panel").classList.remove("show");
+}
+function panel(html) { $("panelBox").innerHTML = html; $("panel").classList.add("show"); }
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+// Unity の読み込み
+const buildUrl = "Build";
+const config = {
+  dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
+  frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
+  codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+  streamingAssetsUrl: "StreamingAssets",
+  companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+  productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+  productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+  devicePixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+};
+const script = document.createElement("script");
+script.src = buildUrl + "/{{{ LOADER_FILENAME }}}";
+script.onload = () => {
+  createUnityInstance($("unity-canvas"), config, (p) => { $("prog").style.width = Math.round(p * 100) + "%"; })
+    .then((inst) => { unity = inst; $("loading").style.display = "none"; if (window.__bridgeReadyEarly) window.__bridge.ready(); })
+    .catch((e) => { $("loadMsg").textContent = "読み込みに失敗しました：" + e; });
+};
+document.body.appendChild(script);
+// Unity の準備が先に終わった場合（JS_Ready が unity 代入より先）に備える
+const origReady = window.__bridge.ready;
+window.__bridge.ready = function () { if (!unity) { window.__bridgeReadyEarly = true; return; } origReady(); };
+window.__game = { toUnity, get ph() { return lastPh; } }; // テスト用
+})();
+</script>
+</body>
+</html>

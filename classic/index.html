@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>みんなでみがけ！ミュータンス大作戦（先生用の画面）</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#1E0E22;color:#fff;font-family:"BIZ UDPGothic","Hiragino Sans","Meiryo",system-ui,sans-serif}
+canvas{display:block;width:100vw;height:100vh}
+button{font:inherit;cursor:pointer;border:none;border-radius:14px}
+.ov{position:fixed;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none}
+.ov.show{display:flex}
+#lobby{pointer-events:none}
+#lobbyBox{pointer-events:auto;text-align:center;color:#2A1530;background:rgba(255,255,255,.96);border-radius:26px;padding:18px 22px;width:min(44vh,460px);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#lobbyBox h1{font-size:clamp(18px,2.8vh,28px);margin:0 0 2px;line-height:1.25}
+#lobbyBox .sub{font-size:clamp(12px,1.6vh,15px);color:#6B4A68;margin:0 0 8px}
+#qr{width:min(22vh,230px);height:min(22vh,230px);margin:4px auto;display:block;image-rendering:pixelated}
+#url{font-size:clamp(12px,1.7vh,16px);font-weight:700;word-break:break-all;background:#F6EEF5;border-radius:10px;padding:6px 8px;margin:6px 0}
+#room{font-size:clamp(18px,3vh,30px);font-weight:700;color:#E2456B}
+#count{font-size:clamp(16px,2.4vh,24px);font-weight:700;margin:6px 0}
+.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:8px}
+.btn{background:#FF5E5B;color:#fff;font-size:clamp(16px,2.3vh,22px);font-weight:700;padding:10px 18px}
+.btn:disabled{background:#CDB9C9}
+.sbtn{background:#F1E6F0;color:#2A1530;font-size:14px;padding:8px 12px}
+.sbtn.on{background:#2A1530;color:#fff}
+#mode{font-size:12px;color:#8A6A87;margin-top:8px}
+#panel{pointer-events:auto;background:#fff;color:#2A1530;border-radius:26px;padding:28px 34px;max-width:min(92vw,900px);max-height:92vh;overflow:auto;text-align:left;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+#panel h2{font-size:clamp(24px,4vh,40px);margin:0 0 10px}
+#panel p,#panel li{font-size:clamp(16px,2.4vh,22px);line-height:1.6}
+.big{font-size:clamp(40px,8vh,84px);font-weight:700;color:#E2456B;line-height:1}
+.stats{display:flex;gap:28px;flex-wrap:wrap;margin:10px 0}
+.stats div{min-width:150px}
+.stats small{display:block;color:#8A6A87;font-size:15px}
+.fact{background:#FFF3C4;border-radius:16px;padding:12px 18px;margin-top:12px}
+.note{font-size:13px!important;color:#8A6A87}
+#tools{position:fixed;right:10px;bottom:10px;display:flex;gap:6px;opacity:.6}
+#tools:hover{opacity:1}
+#tools button{background:rgba(255,255,255,.15);color:#fff;padding:6px 10px;font-size:13px}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="ov show" id="lobby"><div id="lobbyBox">
+  <h1>🦷 みんなでみがけ！<br>ミュータンス大作戦</h1>
+  <p class="sub">スマホでQRを読んで参加（最大30人）</p>
+  <img id="qr" alt="参加用QRコード">
+  <div id="url">準備中…</div>
+  <div id="roomWrap">部屋番号 <span id="room">----</span></div>
+  <div id="count">参加 0 / 30人</div>
+  <div class="row" id="diffRow">
+    <button class="sbtn" data-d="0.7">やさしい</button><button class="sbtn on" data-d="1">ふつう</button><button class="sbtn" data-d="1.4">げきむず</button>
+  </div>
+  <div class="row"><button class="btn" id="startBtn" disabled>スタート</button><button class="sbtn" id="botBtn">ためしにCPUを5人追加</button></div>
+  <div id="mode">通信を準備しています…</div>
+</div></div>
+
+<div class="ov" id="panelOv"><div id="panel"></div></div>
+
+<div id="tools"><button id="fsBtn">全画面</button><button id="soundBtn">音：オン</button><button id="lobbyBtn">参加画面にもどる</button></div>
+
+<script src="../vendor/peerjs.min.js"></script>
+<script src="../vendor/qrcode.js"></script>
+<script src="../net.js"></script>
+<script>
+(() => {
+"use strict";
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const $ = (id) => document.getElementById(id);
+const MAX = 30;
+let W = 0, H = 0, DPR = 1, cx = 0, cy = 0, R = 0;
+
+// ---------------- 状態 ----------------
+const players = new Map(); // pid -> player
+let order = [];            // 席順（pid）
+let net = null, phase = "lobby", diff = 1, sound = true;
+let germs = [], shots = [], sugars = [], stars = [], parts = [], texts = [];
+let boss = null, gauge = 0, shield = 0, waveIdx = -1, waveT = 0, phaseT = 0, spawnAcc = 0, sugarAcc = 0, starAcc = 0, teamScore = 0, dentistCount = 0;
+let colorSeq = 0;
+
+const WAVES = [
+  { name: "ステージ1　朝ごはんのあと", dur: 45, rate: 0.10, speed: 0.15, sugar: 0, intro: "ミュータンス菌が歯をねらってくる！ 泡で撃ちおとせ。歯についた菌は「みがく」ボタン連打でみがき落とそう。" },
+  { name: "ステージ2　おやつタイム", dur: 50, rate: 0.13, speed: 0.17, sugar: 1.6, intro: "砂糖（白い四角）を食べた菌はパワーアップ！ 砂糖も撃ってこわそう。黄色い星はフッ素バリアだ。" },
+  { name: "ラストステージ　歯垢キング", dur: 75, rate: 0.06, speed: 0.18, sugar: 0, boss: true, intro: "まん中に歯垢キングが出現！ 砂糖のバリアをこわして、みんなで集中攻撃だ！" },
+];
+const FACTS = [
+  "ミュータンス菌は、砂糖を材料にして酸を出し、歯を溶かします。食べる回数が多いほど、歯が溶けている時間が長くなります。",
+  "おやつは時間を決めて食べよう。だらだら食べると、口の中がずっと酸っぱいままになります。",
+  "歯垢がかたまると「歯石」になります。歯石は歯ブラシでは取れないので、歯医者さんで取ってもらいます。",
+];
+
+// ---------------- 通信 ----------------
+function onStatus(s) {
+  if (s === "ok") $("mode").textContent = "通信：" + (net ? net.mode : "") + "　つながっています";
+  else if (s === "lost") $("mode").textContent = "通信が切れました。つなぎ直しています…";
+  else if (s.startsWith("error")) $("mode").textContent = "通信エラー（" + s.slice(6) + "）。ネットワークを確認してください";
+}
+function onMsg(pid, m) {
+  if (!pid) return;
+  let p = players.get(pid);
+  if (m.t === "hello") { if (p) { p.online = true; sendSeat(p); } return; }
+  if (m.t === "join") {
+    if (!p) {
+      if (phase !== "lobby") return net.send(pid, { t: "full", why: "playing" });
+      if (order.length >= MAX) return net.send(pid, { t: "full", why: "full" });
+      p = newPlayer(pid, m.name); players.set(pid, p); order.push(pid); beep(660, .06);
+    } else { if (m.name) p.name = m.name; }
+    p.online = true; sendSeat(p); updateLobby(); return;
+  }
+  if (!p) return;
+  if (m.t === "in") { p.l = m.l; p.r = m.r; p.f = m.f; }
+  else if (m.t === "b") press(p);
+  else if (m.t === "leave") { p.online = false; p.l = p.r = p.f = false; if (phase === "lobby") { players.delete(pid); order = order.filter((x) => x !== pid); updateLobby(); } }
+}
+function newPlayer(pid, name, bot = false) {
+  const hue = (colorSeq++ * 137.508) % 360;
+  return { pid, name: (name || "").trim() || "なまえなし", bot, hue, color: `hsl(${hue},85%,60%)`, s: 0, l: false, r: false, f: false, cool: 0, hp: 100, stuck: [], tartar: 0, score: 0, online: true, ai: { t: 0 } };
+}
+function sendSeat(p) { if (!p.bot && net) net.send(p.pid, { t: "seat", seat: order.indexOf(p.pid) + 1, name: p.name, hue: p.hue }); }
+
+// ---------------- 配置 ----------------
+// 立体表示のカメラ（42°＝斜め上から見下ろす角度）
+const CAM = { phi: 42 * Math.PI / 180, D: 3 };
+let VK = 1, VOX = 0, VOY = 0;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  cx = W / 2; cy = H / 2 + H * 0.02; R = Math.min(H * 0.40, W * 0.40); setView();
+}
+addEventListener("resize", resize); resize();
+
+function seats() {
+  const N = order.length; const up = Math.ceil(N / 2), lo = N - up;
+  const list = []; const D = Math.PI / 180;
+  const arc = (n, a0, a1) => { const w = (a1 - a0) / Math.max(n, 1); for (let i = 0; i < n; i++) list.push({ base: a0 + (i + .5) * w, w }); };
+  arc(up, 198 * D, 342 * D); arc(lo, 162 * D, 18 * D);
+  return list;
+}
+let SEATS = [];
+function layout() { SEATS = seats(); order.forEach((pid, i) => { const p = players.get(pid); p.seat = i; }); }
+function toothSize() { const s = SEATS[0]; if (!s) return 40; return Math.max(16, Math.min(Math.abs(s.w) * R * 0.78, 64)); }
+function posOf(p, rad) { const S = SEATS[p.seat]; const a = S.base + p.s * S.w; return { x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad, a }; }
+function toothPos(i) { const a = SEATS[i].base; return { x: cx + Math.cos(a) * R, y: cy + Math.sin(a) * R, a }; }
+
+// ---------------- 操作 ----------------
+function fire(p) {
+  if (!SEATS[p.seat] || players.get(order[p.seat]) !== p) layout();
+  if (!SEATS[p.seat]) return;
+  const T = toothSize(); const c = posOf(p, R - T * 1.05);
+  const dx = cx - c.x, dy = cy - c.y, d = Math.hypot(dx, dy); const sp = H * 0.85;
+  // 泡は口の中心の手前で消える（30人分の泡が中心に集まって、生まれたての菌をすぐ倒してしまわないように）
+  const life = (d - (boss ? 0 : R * 0.24)) / sp;
+  shots.push({ x: c.x, y: c.y, vx: dx / d * sp, vy: dy / d * sp, p, life, L0: life });
+  p.cool = (0.17) * (1 + p.tartar * 0.25) * (p.hp <= 0 ? 1.6 : 1);
+}
+function press(p) {
+  if (phase !== "play" && phase !== "lobby") return;
+  if (p.stuck.length && phase === "play") {
+    const g = p.stuck[0]; g.scrub++;
+    burst(toothPos(p.seat).x, toothPos(p.seat).y, "#FFFFFF", 3, 60);
+    if (g.scrub >= (g.power ? 5 : 3)) { p.stuck.shift(); p.score += 10; addGauge(1); const tp = toothPos(p.seat); floatText(tp.x, tp.y, "+10 ピカピカ！", p.color); beep(880, .05); }
+    return;
+  }
+  if (p.cool <= 0) fire(p);
+}
+
+// ---------------- ゲームの流れ ----------------
+function startGame() {
+  if (!order.length) return;
+  layout();
+  players.forEach((p) => { p.hp = 100; p.stuck = []; p.tartar = 0; p.score = 0; p.s = 0; p.cool = 0; });
+  germs = []; shots = []; sugars = []; stars = []; parts = []; texts = []; boss = null; gauge = 0; shield = 0; teamScore = 0; dentistCount = 0;
+  $("lobby").classList.remove("show");
+  waveIdx = -1; nextWave();
+}
+function nextWave() {
+  waveIdx++;
+  if (waveIdx >= WAVES.length) return finish();
+  const w = WAVES[waveIdx];
+  phase = "intro"; phaseT = 4.5; waveT = w.dur; spawnAcc = 0; sugarAcc = 0; starAcc = 0;
+  showPanel(`<h2>${w.name}</h2><p>${w.intro}</p>`);
+  if (w.boss) { const N = order.length; boss = { hp: 0, max: Math.max(150, N * 110), r: R * 0.17, ang: 0, spawn: 0, orbit: [], orbitT: 0 }; boss.hp = boss.max; fillOrbit(); }
+  broadcastState(true);
+}
+function fillOrbit() { const n = 8 + Math.floor(order.length / 3); boss.orbit = []; for (let i = 0; i < n; i++) boss.orbit.push({ a: i / n * Math.PI * 2, alive: true }); }
+function endWave() {
+  phase = "break"; phaseT = 6;
+  const fact = FACTS[Math.min(waveIdx, FACTS.length - 1)];
+  showPanel(`<h2>${WAVES[waveIdx].name}　クリア！</h2><div class="stats"><div><small>チームの点数</small><span class="big">${teamScore}</span></div><div><small>健康な歯</small><span class="big">${healthy()}</span><small>/ ${order.length}本</small></div></div><div class="fact">💡 ${fact}</div>`);
+  shots = []; germs = []; sugars = []; stars = [];
+}
+function healthy() { return order.filter((pid) => { const p = players.get(pid); return p.hp >= 70 && p.tartar === 0; }).length; }
+function avgHp() { return Math.round(order.reduce((a, pid) => a + players.get(pid).hp, 0) / Math.max(order.length, 1)); }
+function addGauge(n) {
+  gauge += n; const max = gaugeMax();
+  if (gauge >= max && phase === "play") { gauge = 0; dentistTime(); }
+}
+const gaugeMax = () => 12 + order.length * 2;
+function dentistTime() {
+  dentistCount++;
+  let tart = 0; players.forEach((p) => { tart += p.tartar; p.tartar = 0; p.stuck = []; p.hp = Math.min(100, p.hp + 20); });
+  phase = "dentist"; phaseT = 4;
+  showPanel(`<h2>🦷 歯医者さんタイム！</h2><p>チームの協力で、歯医者さんが来てくれた！ 歯石 ${tart}個 と、ついていた菌をぜんぶ取りのぞいたよ。歯も少し元気に。</p><div class="fact">💡 本物の歯石は、歯ブラシでは取れません。歯医者さんで定期的に取ってもらおう。</div>`);
+  fanfare();
+}
+function finish(bossWin) {
+  phase = "result";
+  const ranks = order.map((pid) => players.get(pid)).sort((a, b) => b.score - a.score);
+  const top = ranks.slice(0, 5).map((p, i) => `<li>${["🥇", "🥈", "🥉", "4位", "5位"][i]} ${esc(p.name)}（${order.indexOf(p.pid) + 1}番）　${p.score}点</li>`).join("");
+  const h = healthy(), N = order.length;
+  const title = bossWin ? (h === N ? "👑 パーフェクト！ 全員の歯を守りきった！" : "🎉 歯垢キングをたおした！") : "⏰ 時間切れ… 歯垢キングは逃げていった";
+  showPanel(`<h2>${title}</h2>
+    <div class="stats"><div><small>チームの点数</small><span class="big">${teamScore}</span></div><div><small>健康な歯</small><span class="big">${h}</span><small>/ ${N}本</small></div><div><small>歯の元気（平均）</small><span class="big">${avgHp()}%</span></div><div><small>歯医者さんタイム</small><span class="big">${dentistCount}</span><small>回</small></div></div>
+    <p><b>みがき名人ランキング</b></p><ul style="list-style:none;padding:0;margin:0">${top}</ul>
+    <div class="fact">💡 80歳で自分の歯が20本以上ある人は、2022年の調査で51.6%（厚生労働省「歯科疾患実態調査」）。毎日の歯みがきと、歯医者さんでの定期健診が、100歳まで歯を守るカギです。</div>
+    <p class="note">右下の「参加画面にもどる」で、もう一度あそべます。</p>`);
+  ranks.forEach((p, i) => { if (!p.bot) net && net.send(p.pid, { t: "result", rank: i + 1, of: N, score: p.score, hp: Math.round(p.hp), team: teamScore, win: !!bossWin }); });
+  fanfare();
+}
+function toLobby() {
+  phase = "lobby"; hidePanel(); germs = []; shots = []; sugars = []; stars = []; boss = null;
+  // つながっていない人とCPUは外す
+  order = order.filter((pid) => { const p = players.get(pid); if (!p.online || p.bot) { players.delete(pid); return false; } return true; });
+  players.forEach((p) => { p.hp = 100; p.stuck = []; p.tartar = 0; p.score = 0; });
+  $("lobby").classList.add("show"); updateLobby(); broadcastState(true);
+}
+function showPanel(html) { $("panel").innerHTML = html; $("panelOv").classList.add("show"); }
+function hidePanel() { $("panelOv").classList.remove("show"); }
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---------------- 敵 ----------------
+function spawnGerm(power = false, fromBoss = false) {
+  if (!order.length) return;
+  const w = WAVES[waveIdx] || WAVES[0];
+  const target = Math.floor(Math.random() * order.length);
+  const a0 = Math.random() * Math.PI * 2; const r0 = fromBoss ? boss.r : R * (0.06 + 0.14 * Math.random());
+  germs.push({ x: cx + Math.cos(a0) * r0, y: cy + Math.sin(a0) * r0, target, hp: power ? 3 : 1, power, r: power ? 17 : 12, sp: H * w.speed * (power ? 1.15 : 1) * (0.85 + Math.random() * 0.3) * (0.85 + diff * 0.15), wob: Math.random() * 6, wa: 0.35 + Math.random() * 0.5, t: 0 });
+}
+function powerUp(g) { if (!g.power) { g.power = true; g.hp = 3; g.r = 17; g.sp *= 1.15; } }
+
+// ---------------- 更新 ----------------
+let last = performance.now(), stTimer = 0, viewT = 0, layT = 0;
+// ゲームの計算とスマホへの送信は、描画と切り離してタイマーで回す
+// （先生のパソコンで別のウィンドウを前に出すと描画が止まることがあり、そのときもスマホが止まらないように）
+function tick() {
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (dt <= 0) return;
+  update(dt); stTimer -= dt; if (stTimer <= 0) { stTimer = 0.4; broadcastState(); }
+  viewT -= dt; if (viewT <= 0) { viewT = 0.05; sendViews(); }
+  layT -= dt; if (layT <= 0) { layT = 1; sendLayout(); }
+}
+function loop() { tick(); draw(); requestAnimationFrame(loop); }
+setInterval(tick, 16);
+function update(dt) {
+  if (phase === "lobby") layout();
+  const T = toothSize();
+  // プレイヤー（ロビーでも動ける）
+  order.forEach((pid) => {
+    const p = players.get(pid); if (!SEATS[p.seat]) return;
+    if (p.bot) botThink(p, dt);
+    const dir = (p.r ? 1 : 0) - (p.l ? 1 : 0);
+    // 上の歯は左→右、下の歯も画面の左→右に動くように
+    p.s = Math.max(-0.45, Math.min(0.45, p.s + dir * 1.9 * dt));
+    p.cool -= dt;
+    if (p.f && p.cool <= 0 && (phase === "play" || phase === "lobby")) { fire(p); p.cool = Math.max(p.cool, 0.32 * (1 + p.tartar * 0.25)); }
+  });
+  if (phase === "intro" || phase === "break" || phase === "dentist") {
+    phaseT -= dt;
+    if (phaseT <= 0) { hidePanel(); if (phase === "break") nextWave(); else phase = "play"; }
+  }
+  // 弾
+  for (const s of shots) { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt; if (Math.hypot(s.x - cx, s.y - cy) < 8) s.life = 0; }
+  if (phase === "play") updatePlay(dt, T);
+  shots = shots.filter((s) => s.life > 0);
+  for (const q of parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; q.vx *= .96; q.vy *= .96; }
+  parts = parts.filter((q) => q.life > 0);
+  for (const t of texts) { t.y -= 30 * dt; t.life -= dt; }
+  texts = texts.filter((t) => t.life > 0);
+}
+function updatePlay(dt, T) {
+  const w = WAVES[waveIdx]; const N = order.length;
+  waveT -= dt; if (shield > 0) shield -= dt;
+  // 出現
+  spawnAcc += dt * w.rate * N * diff;
+  while (spawnAcc >= 1) { spawnAcc--; spawnGerm(false, !!boss); }
+  if (w.sugar) { sugarAcc += dt; if (sugarAcc > w.sugar / Math.max(1, N / 10)) { sugarAcc = 0; const a = Math.random() * Math.PI * 2; sugars.push({ x: cx + Math.cos(a) * R * 0.1, y: cy + Math.sin(a) * R * 0.1, vx: Math.cos(a) * H * 0.04, vy: Math.sin(a) * H * 0.04, life: 9 }); } }
+  if (waveIdx >= 1) { starAcc += dt; if (starAcc > 13) { starAcc = 0; const a = Math.random() * Math.PI * 2; stars.push({ x: cx, y: cy, vx: Math.cos(a) * H * 0.06, vy: Math.sin(a) * H * 0.06, life: 8 }); } }
+  if (boss) {
+    boss.ang += dt * 0.6; boss.spawn -= dt; boss.orbitT += dt;
+    if (boss.spawn <= 0) { boss.spawn = Math.max(0.25, 1.2 - N * 0.03) / diff; spawnGerm(Math.random() < 0.3, true); }
+    if (boss.orbitT > 9) { boss.orbitT = 0; fillOrbit(); }
+  }
+  // 菌の移動
+  for (const g of germs) {
+    g.t += dt; const tp = toothPos(g.target);
+    const dx = tp.x - g.x, dy = tp.y - g.y, d = Math.hypot(dx, dy);
+    const nx = dx / d, ny = dy / d; const side = Math.sin(g.t * 2.2 + g.wob) * g.wa;
+    g.vx = (nx - ny * side) * g.sp; g.vy = (ny + nx * side) * g.sp;
+    g.x += g.vx * dt; g.y += g.vy * dt;
+    for (const s of sugars) if (s.life > 0 && Math.hypot(s.x - g.x, s.y - g.y) < g.r + 12) { s.life = 0; powerUp(g); floatText(g.x, g.y, "パワーアップ！", "#C9A6FF"); }
+    if (Math.hypot(g.x - cx, g.y - cy) >= R - T * 0.55) {
+      g.dead = true; const p = players.get(order[g.target]);
+      if (shield > 0) { burst(g.x, g.y, "#7FC8FF", 8, 120); }
+      else { p.stuck.push({ age: 0, scrub: 0, power: g.power }); if (!p.bot) net && net.send(p.pid, { t: "hit" }); beep(200, .08); }
+    }
+  }
+  // 当たり判定
+  for (const s of shots) {
+    if (s.life <= 0) continue;
+    for (const g of germs) {
+      if (g.dead) continue;
+      if (Math.hypot(s.x - g.x, s.y - g.y) < g.r + 7) {
+        s.life = 0; g.hp--; burst(s.x, s.y, "#B8F5C8", 4, 80);
+        if (g.hp <= 0) { g.dead = true; const pts = g.power ? 30 : 10; s.p.score += pts; teamScore += pts; addGauge(1); floatText(g.x, g.y, "+" + pts, s.p.color); burst(g.x, g.y, g.power ? "#C9A6FF" : "#6EE07F", 12, 160); beep(g.power ? 520 : 760, .05); }
+        break;
+      }
+    }
+    if (s.life <= 0) continue;
+    for (const su of sugars) if (su.life > 0 && Math.hypot(s.x - su.x, s.y - su.y) < 16) { su.life = 0; s.life = 0; s.p.score += 5; teamScore += 5; burst(su.x, su.y, "#FFFFFF", 8, 120); break; }
+    if (s.life <= 0) continue;
+    for (const st of stars) if (st.life > 0 && Math.hypot(s.x - st.x, s.y - st.y) < 20) { st.life = 0; s.life = 0; shield = 7; s.p.score += 20; teamScore += 20; floatText(st.x, st.y, "フッ素バリア！", "#FFE27A"); fanfare(); break; }
+    if (s.life <= 0 || !boss) continue;
+    const bd = Math.hypot(s.x - cx, s.y - cy);
+    const orb = boss.orbit.find((o) => o.alive && Math.hypot(s.x - (cx + Math.cos(o.a + boss.ang) * boss.r * 1.45), s.y - (cy + Math.sin(o.a + boss.ang) * boss.r * 1.45)) < 15);
+    if (orb) { orb.alive = false; s.life = 0; s.p.score += 3; teamScore += 3; burst(s.x, s.y, "#FFFFFF", 6, 100); continue; }
+    if (bd < boss.r) { s.life = 0; boss.hp--; s.p.score += 1; teamScore += 1; if (Math.random() < 0.3) burst(s.x, s.y, "#E8E07A", 3, 90); }
+  }
+  germs = germs.filter((g) => !g.dead);
+  sugars.forEach((s) => { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt; }); sugars = sugars.filter((s) => s.life > 0 && Math.hypot(s.x - cx, s.y - cy) < R * 0.8);
+  stars.forEach((s) => { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt; }); stars = stars.filter((s) => s.life > 0 && Math.hypot(s.x - cx, s.y - cy) < R * 0.8);
+  // 歯へのダメージと歯石化
+  order.forEach((pid) => {
+    const p = players.get(pid);
+    p.stuck.forEach((g) => (g.age += dt));
+    const hard = p.stuck.filter((g) => g.age >= 7).length;
+    if (hard) { p.stuck = p.stuck.filter((g) => g.age < 7); p.tartar = Math.min(5, p.tartar + hard); const tp = toothPos(p.seat); floatText(tp.x, tp.y, "歯石になった…", "#C9CED6"); }
+    p.hp = Math.max(0, p.hp - (p.stuck.length * 4 + p.tartar * 1.0) * dt);
+  });
+  if (boss && boss.hp <= 0) { burst(cx, cy, "#E8E07A", 60, 320); return finish(true); }
+  if (waveT <= 0) { if (boss) return finish(false); endWave(); }
+}
+
+// ---------------- CPU（ためし用） ----------------
+function botThink(p, dt) {
+  p.ai.t -= dt;
+  const tp = toothPos(p.seat);
+  let best = null, bd = 1e9;
+  for (const g of germs) if (g.target === p.seat) { const d = Math.hypot(g.x - tp.x, g.y - tp.y); if (d < bd) { bd = d; best = g; } }
+  const S = SEATS[p.seat];
+  if (best) {
+    let a = Math.atan2(best.y - cy, best.x - cx); let da = a - S.base; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+    const want = Math.max(-0.45, Math.min(0.45, da / S.w)); const diffS = want - p.s;
+    p.r = diffS > 0.04; p.l = diffS < -0.04;
+  } else { p.l = p.r = false; }
+  p.f = phase === "play" && Math.random() < 0.9;
+  if (p.stuck.length && p.ai.t <= 0) { p.ai.t = 0.16 + Math.random() * 0.1; press(p); }
+}
+
+// ---------------- スマホへの状態送信 ----------------
+function broadcastState(force) {
+  if (!net) return;
+  const ps = {}; order.forEach((pid, i) => { const p = players.get(pid); if (!p.bot) ps[pid] = [i + 1, Math.round(p.hp), p.score, p.stuck.length, p.tartar]; });
+  net.broadcast({ t: "st", ph: phase, w: waveIdx >= 0 && WAVES[waveIdx] ? WAVES[waveIdx].name : "", tl: Math.max(0, Math.ceil(waveT)), sh: shield > 0, p: ps });
+}
+
+// ---------------- スマホに「自分のまわり」の映像データを送る ----------------
+const q = (v) => Math.round(v * 1000);
+function sendLayout() {
+  if (!net || !SEATS.length) return;
+  net.broadcast({ t: "lay", T: q(toothSize() / R), seats: order.map((pid, j) => { const p = players.get(pid); return [q(SEATS[j].base), q(SEATS[j].w), Math.round(p.hue), p.name]; }) });
+}
+function sendViews() {
+  if (!net || !SEATS.length) return;
+  const pol = (x, y) => { const dx = (x - cx) / R, dy = (y - cy) / R; return [dx, dy, Math.atan2(dy, dx), Math.hypot(dx, dy)]; };
+  const G = germs.map((g) => [pol(g.x, g.y), g]);
+  const S = shots.map((s) => [pol(s.x, s.y), s]);
+  const U = sugars.map((u) => [pol(u.x, u.y), u]);
+  const ST = stars.map((u) => [pol(u.x, u.y), u]);
+  const sp = (v) => q(v / R);
+  order.forEach((pid, i) => {
+    const p = players.get(pid); if (p.bot || !p.online || !SEATS[i]) return;
+    // スマホは「自分の歯の後ろから口の奥を見る」視点。その視界に入るものだけを送る
+    const base = SEATS[i].base, rot = Math.PI / 2 - base, cr = Math.cos(rot), sr = Math.sin(rot);
+    const inV = (x, y) => { const lx = x * cr - y * sr, ly = x * sr + y * cr, fd = 1.38 - ly; return fd > 0.12 && Math.abs(lx) < fd * 0.8 + 0.15 && Math.hypot(x, y) < 1.4; };
+    const sv = S.filter(([e, s]) => e[3] > 0.05 && inV(e[0], e[1]));
+    const mine = sv.filter(([, s]) => s.p === p), others = sv.filter(([, s]) => s.p !== p).slice(-40);
+    const v = {
+      t: "v", ph: phase, sd: shield > 0 ? 1 : 0,
+      g: G.filter(([e]) => inV(e[0], e[1])).map(([e, g]) => [q(e[0]), q(e[1]), sp(g.vx || 0), sp(g.vy || 0), g.power ? 1 : 0]),
+      s: others.concat(mine).map(([e, s]) => [q(e[0]), q(e[1]), sp(s.vx), sp(s.vy), Math.round(s.p.hue), q(shotH(s))]),
+      u: U.filter(([e]) => inV(e[0], e[1])).map(([e, u]) => [q(e[0]), q(e[1]), sp(u.vx), sp(u.vy)]),
+      st: ST.filter(([e]) => inV(e[0], e[1])).map(([e, u]) => [q(e[0]), q(e[1]), sp(u.vx), sp(u.vy)]),
+      ts: [],
+    };
+    order.forEach((pid2, j) => { if (!SEATS[j] || !inV(Math.cos(SEATS[j].base), Math.sin(SEATS[j].base))) return; const o = players.get(pid2); v.ts.push([j, Math.round(o.hp), o.stuck.map((g) => (g.power ? 2 : 1) * 10 + Math.min(9, Math.floor(g.age))), o.tartar, q(o.s), o.online ? 1 : 0]); });
+    if (boss) v.b = [q(boss.r / R), Math.round(boss.hp / boss.max * 100), q(boss.ang), boss.orbit.map((o) => (o.alive ? q(o.a) : null)).filter((x) => x !== null)];
+    net.send(pid, v);
+  });
+}
+
+// ---------------- 描画 ----------------
+// ---------------- 立体表示（口を手前の斜め上から見下ろす） ----------------
+// ゲームの計算は真上から見た平面のまま。描くときだけ遠近法で画面に写す。
+function setView() {
+  const s = Math.sin(CAM.phi), c = Math.cos(CAM.phi), D = CAM.D, E = 1.22;
+  const yN = c * E / (D - E * s) * D, yF = c * E / (D + E * s) * D, xN = E * D / (D - E * s);
+  VK = Math.min((H * 0.84) / (yN + yF), (W * 0.98) / (2 * xN));
+  VOX = W / 2; VOY = H * 0.52 - VK * (yN - yF) / 2;
+}
+// ゲーム座標 (x, y) と高さ h（R 単位）→ 画面の座標と大きさの倍率 k
+function pj(x, y, h = 0) {
+  const u = (x - cx) / R, v = (y - cy) / R, s = Math.sin(CAM.phi), c = Math.cos(CAM.phi);
+  const d = CAM.D - v * s - h * c, k = CAM.D / d;
+  return { x: VOX + u * VK * k, y: VOY + (v * c - h * s) * VK * k, k: k * VK / R };
+}
+function shadow(p, r) { ctx.fillStyle = "rgba(20,0,10,.35)"; ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * Math.cos(CAM.phi) * 0.6, 0, 0, Math.PI * 2); ctx.fill(); }
+function shotH(s) { const pr = s.L0 ? Math.min(1, Math.max(0, 1 - s.life / s.L0)) : 0.5; return Math.sin(pr * Math.PI) * 0.16 + 0.03; }
+
+function draw() {
+  const T = toothSize();
+  ctx.clearRect(0, 0, W, H);
+  // 背景と口（床）
+  const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, "#14060F"); bg.addColorStop(1, "#2A0C1C");
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  const c0 = pj(cx, cy);
+  ctx.beginPath(); for (let i = 0; i <= 64; i++) { const a = i / 64 * Math.PI * 2; const p = pj(cx + Math.cos(a) * R * 1.22, cy + Math.sin(a) * R * 1.22); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }
+  let gr = ctx.createRadialGradient(c0.x, c0.y, VK * 0.08, c0.x, c0.y + VK * 0.25, VK * 1.35);
+  gr.addColorStop(0, "#2A0714"); gr.addColorStop(0.55, "#7A1E3A"); gr.addColorStop(1, "#A33A58");
+  ctx.fillStyle = gr; ctx.fill();
+  // 歯ぐき（遠いほど細く）
+  const gum = shield > 0 ? "#9FD3FF" : "#F2A3B3";
+  if (SEATS.length) {
+    const up = SEATS.filter((s) => s.w > 0), lo = SEATS.filter((s) => s.w < 0);
+    const band = (list) => {
+      if (!list.length) return; let a0 = list[0].base - list[0].w * 0.6, a1 = list[list.length - 1].base + list[list.length - 1].w * 0.6;
+      if (a0 > a1) [a0, a1] = [a1, a0];
+      ctx.lineCap = "round"; ctx.strokeStyle = gum; let prev = null; const n = 48;
+      for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; const p = pj(cx + Math.cos(a) * R, cy + Math.sin(a) * R); if (prev) { ctx.lineWidth = T * 1.25 * (p.k + prev.k) / 2; ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(p.x, p.y); ctx.stroke(); } prev = p; }
+    };
+    band(up); band(lo);
+  }
+  if (shield > 0) { ctx.save(); ctx.globalAlpha = 0.25 + 0.15 * Math.sin(performance.now() / 120); ctx.strokeStyle = "#7FC8FF"; ctx.lineWidth = T * 1.6 * c0.k; ctx.beginPath(); for (let i = 0; i <= 64; i++) { const a = i / 64 * Math.PI * 2; const p = pj(cx + Math.cos(a) * R, cy + Math.sin(a) * R, 0.05); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); } ctx.stroke(); ctx.restore(); }
+  // 奥の歯（上の歯）
+  const back = [], front = [];
+  order.forEach((pid, i) => { if (!SEATS[i]) return; (Math.sin(SEATS[i].base) < 0 ? back : front).push(i); });
+  back.forEach((i) => drawSeat(players.get(order[i]), i, T));
+  // ボス
+  if (boss) drawBoss();
+  // 砂糖・星・菌・泡（奥から順に）
+  const objs = [];
+  sugars.forEach((s) => objs.push({ y: s.y, f: () => { const p = pj(s.x, s.y, 0.04); shadow(pj(s.x, s.y), 9 * p.k); ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(s.life); const z = 10 * p.k; ctx.fillStyle = "#FFFFFF"; rr(-z, -z, z * 2, z * 2, z * 0.4); ctx.fill(); ctx.fillStyle = "#E6E6F2"; ctx.fillRect(-z, z * 0.2, z * 2, z * 0.8); ctx.restore(); } }));
+  stars.forEach((s) => objs.push({ y: s.y, f: () => { const p = pj(s.x, s.y, 0.06); shadow(pj(s.x, s.y), 12 * p.k); drawStar(p.x, p.y, 17 * p.k, "#FFD84A"); } }));
+  germs.forEach((g) => objs.push({ y: g.y, f: () => { const p = pj(g.x, g.y, 0.04); shadow(pj(g.x, g.y), g.r * p.k); drawGerm({ x: p.x, y: p.y, r: g.r * p.k, power: g.power, t: g.t }); } }));
+  shots.forEach((s) => objs.push({ y: s.y, f: () => { const p = pj(s.x, s.y, shotH(s)); shadow(pj(s.x, s.y), 4 * p.k); const r = Math.max(2.5, 6.5 * p.k); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.fill(); ctx.lineWidth = Math.max(1.5, 2.5 * p.k); ctx.strokeStyle = s.p.color; ctx.stroke(); ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.beginPath(); ctx.arc(p.x - r * 0.35, p.y - r * 0.35, r * 0.3, 0, 7); ctx.fill(); } }));
+  objs.sort((a, b) => a.y - b.y).forEach((o) => o.f());
+  // 手前の歯（下の歯）
+  front.forEach((i) => drawSeat(players.get(order[i]), i, T));
+  // 粒・文字
+  parts.forEach((q) => { const p = pj(q.x, q.y, 0.05); ctx.globalAlpha = Math.max(0, q.life / q.max); ctx.fillStyle = q.c; ctx.beginPath(); ctx.arc(p.x, p.y, q.s * p.k, 0, Math.PI * 2); ctx.fill(); });
+  ctx.globalAlpha = 1;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  texts.forEach((t) => { const p = pj(t.x, t.y, 0.12); ctx.globalAlpha = Math.min(1, t.life); ctx.font = `700 ${Math.round(H * 0.026)}px "BIZ UDPGothic",sans-serif`; ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.strokeText(t.s, p.x, p.y); ctx.fillStyle = t.c; ctx.fillText(t.s, p.x, p.y); });
+  ctx.globalAlpha = 1;
+  drawHud();
+}
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function drawSeat(p, i, T) {
+  const tp = toothPos(i); const b = pj(tp.x, tp.y); const k = b.k;
+  const isFront = Math.sin(tp.a) > 0; // 手前の歯は、内側（菌・歯ブラシ）を先に描いて歯の後ろに見せる
+  const inner = () => {
+  // 付いている菌（内側）
+  p.stuck.forEach((g, q) => {
+    const a = tp.a + (q - (p.stuck.length - 1) / 2) * 0.05;
+    const r2 = R - T * 0.75; const s = pj(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2, 0.03);
+    drawGerm({ x: s.x, y: s.y, r: (g.power ? 13 : 10) * s.k, power: g.power, t: performance.now() / 300 + q, stuck: true, age: g.age });
+  });
+  // 歯ブラシ砲（動く）
+  const c = posOf(p, R - T * 1.05); const cp = pj(c.x, c.y, 0.03), cc = pj(cx, cy);
+  const ang = Math.atan2(cc.y - cp.y, cc.x - cp.x), pr = T * 0.27 * cp.k;
+  shadow(pj(c.x, c.y), pr);
+  ctx.save(); ctx.translate(cp.x, cp.y); ctx.rotate(ang);
+  ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(0, 0, pr, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(pr * 1.45, 0); ctx.lineTo(pr * 0.45, -pr * 0.5); ctx.lineTo(pr * 0.45, pr * 0.5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  };
+  if (isFront) inner();
+  const hp = p.hp; const col = hp > 70 ? "#FFFFFF" : hp > 40 ? "#FFF1A8" : hp > 15 ? "#D9A066" : "#7A4A2A";
+  const tw = T * k, th = T * 1.2 * k;
+  // 立っている歯（側面の影＋正面）
+  const x0 = b.x - tw / 2, y0 = b.y - th * 0.8;
+  ctx.fillStyle = "rgba(0,0,0,.28)"; rr(x0 + tw * 0.06, y0 + th * 0.12, tw, th, tw * 0.3); ctx.fill();
+  ctx.fillStyle = col; ctx.strokeStyle = p.online ? p.color : "#777"; ctx.lineWidth = Math.max(2, 3 * k * R / VK);
+  rr(x0, y0, tw, th, tw * 0.3); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,.55)"; rr(x0 + tw * 0.14, y0 + th * 0.1, tw * 0.18, th * 0.45, tw * 0.09); ctx.fill();
+  if (hp <= 15) { ctx.fillStyle = "#2A1208"; ctx.beginPath(); ctx.ellipse(b.x, y0 + th * 0.45, tw * 0.18, th * 0.16, 0, 0, Math.PI * 2); ctx.fill(); }
+  // 歯石（歯ぐきぎわ）
+  for (let q = 0; q < p.tartar; q++) { ctx.fillStyle = "#9AA0A6"; ctx.beginPath(); ctx.arc(x0 + tw * 0.14 + q * tw * 0.18, y0 + th * 0.92, tw * 0.13, 0, Math.PI * 2); ctx.fill(); }
+  // 番号
+  ctx.fillStyle = hp > 15 ? "#2A1530" : "#fff"; ctx.font = `700 ${Math.round(T * 0.46 * k)}px "BIZ UDPGothic",sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(String(i + 1), b.x, y0 + th * 0.52);
+  // 名前（外側）
+  const nr = R + T * (Math.sin(tp.a) > 0 ? 0.75 : 1.15); const n = pj(cx + Math.cos(tp.a) * nr, cy + Math.sin(tp.a) * nr);
+  ctx.font = `700 ${Math.max(11, Math.round(T * 0.34 * n.k))}px "BIZ UDPGothic",sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = p.online ? p.color : "#888"; ctx.fillText(p.name.slice(0, 6), n.x, n.y + (Math.sin(tp.a) > 0 ? T * 0.25 * n.k : -th * 0.6));
+  if (!isFront) inner();
+}
+function drawGerm(g) {
+  const wob = Math.sin((g.t || 0) * 6) * 1.5;
+  ctx.save(); ctx.translate(g.x, g.y);
+  const n = 9; ctx.beginPath();
+  for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2; const rr2 = g.r + Math.sin(a * 3 + (g.t || 0) * 5) * 2 + wob * 0.3; const x = Math.cos(a) * rr2, y = Math.sin(a) * rr2; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+  ctx.closePath();
+  ctx.fillStyle = g.power ? "#9B5DE5" : (g.stuck && g.age > 4 ? "#8FA67A" : "#4CC36A"); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(-g.r * .35, -g.r * .1, g.r * .28, 0, 7); ctx.arc(g.r * .35, -g.r * .1, g.r * .28, 0, 7); ctx.fill();
+  ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(-g.r * .32, -g.r * .05, g.r * .13, 0, 7); ctx.arc(g.r * .38, -g.r * .05, g.r * .13, 0, 7); ctx.fill();
+  ctx.strokeStyle = "#111"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-g.r * .6, -g.r * .5); ctx.lineTo(-g.r * .15, -g.r * .32); ctx.moveTo(g.r * .6, -g.r * .5); ctx.lineTo(g.r * .15, -g.r * .32); ctx.stroke();
+  if (g.power) { ctx.fillStyle = "#FFD84A"; ctx.beginPath(); ctx.moveTo(-g.r * .5, -g.r * .85); ctx.lineTo(-g.r * .3, -g.r * 1.25); ctx.lineTo(0, -g.r * .95); ctx.lineTo(g.r * .3, -g.r * 1.25); ctx.lineTo(g.r * .5, -g.r * .85); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+}
+function drawBoss() {
+  const c = pj(cx, cy, 0.14), k = c.k;
+  shadow(pj(cx, cy), boss.r * k * 0.9);
+  const r = boss.r * k * (1 + Math.sin(performance.now() / 300) * 0.04);
+  ctx.save(); ctx.translate(c.x, c.y);
+  ctx.beginPath(); const n = 14;
+  for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2 + boss.ang * 0.3; const rr2 = r + Math.sin(a * 4 + performance.now() / 200) * r * 0.06; i ? ctx.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2) : ctx.moveTo(Math.cos(a) * rr2, Math.sin(a) * rr2); }
+  ctx.closePath(); ctx.fillStyle = "#C8C46A"; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = "#7D7A2E"; ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(-r * .32, -r * .12, r * .2, 0, 7); ctx.arc(r * .32, -r * .12, r * .2, 0, 7); ctx.fill();
+  ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(-r * .28, -r * .08, r * .09, 0, 7); ctx.arc(r * .36, -r * .08, r * .09, 0, 7); ctx.fill();
+  ctx.strokeStyle = "#111"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, r * .35, r * .25, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+  ctx.fillStyle = "#FFD84A"; ctx.beginPath(); ctx.moveTo(-r * .5, -r * .7); ctx.lineTo(-r * .45, -r * 1.15); ctx.lineTo(-r * .2, -r * .9); ctx.lineTo(0, -r * 1.25); ctx.lineTo(r * .2, -r * .9); ctx.lineTo(r * .45, -r * 1.15); ctx.lineTo(r * .5, -r * .7); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  boss.orbit.forEach((o) => { if (!o.alive) return; const p = pj(cx + Math.cos(o.a + boss.ang) * boss.r * 1.45, cy + Math.sin(o.a + boss.ang) * boss.r * 1.45, 0.14); const z = 9 * p.k; ctx.fillStyle = "#fff"; rr(p.x - z, p.y - z, z * 2, z * 2, z * 0.4); ctx.fill(); });
+  // HP
+  const bw = Math.min(W * 0.4, VK * 0.7), bx = c.x - bw / 2, by = c.y - r * 1.6 - 16;
+  ctx.fillStyle = "rgba(0,0,0,.5)"; rr(bx, by, bw, 14, 7); ctx.fill();
+  ctx.fillStyle = "#FF5E5B"; rr(bx, by, bw * Math.max(0, boss.hp / boss.max), 14, 7); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.font = `700 ${Math.round(H * 0.022)}px "BIZ UDPGothic",sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.fillText("歯垢キング", c.x, by - 6);
+}
+function drawStar(x, y, r, c) { ctx.save(); ctx.translate(x, y); ctx.rotate(performance.now() / 500); ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2; const rr2 = i % 2 ? r * .45 : r; ctx.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2); } ctx.closePath(); ctx.fillStyle = c; ctx.fill(); ctx.fillStyle = "#7A5A00"; ctx.font = `700 ${r * .8}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.rotate(-performance.now() / 500); ctx.fillText("F", 0, 1); ctx.restore(); }
+function drawHud() {
+  const fs = Math.round(H * 0.032);
+  ctx.textBaseline = "top"; ctx.textAlign = "left";
+  if (phase === "lobby") {
+    ctx.font = `700 ${fs}px "BIZ UDPGothic",sans-serif`; ctx.fillStyle = "#FFD84A";
+    ctx.fillText("参加した人は、スマホの ◀ ▶ と「みがく」でためしに動かしてみよう", 20, 16);
+    return;
+  }
+  const w = WAVES[waveIdx];
+  ctx.font = `700 ${fs}px "BIZ UDPGothic",sans-serif`; ctx.fillStyle = "#fff";
+  ctx.fillText(w ? w.name : "", 20, 14);
+  ctx.font = `700 ${Math.round(fs * 1.6)}px "BIZ UDPGothic",sans-serif`; ctx.fillStyle = waveT < 10 ? "#FF7A78" : "#FFD84A";
+  if (phase === "play") ctx.fillText(`のこり ${Math.max(0, Math.ceil(waveT))}秒`, 20, 14 + fs * 1.3);
+  // 右上：点数
+  ctx.textAlign = "right"; ctx.font = `700 ${fs}px "BIZ UDPGothic",sans-serif`; ctx.fillStyle = "#fff";
+  ctx.fillText("チームの点数", W - 20, 14);
+  ctx.font = `700 ${Math.round(fs * 1.6)}px "BIZ UDPGothic",sans-serif`; ctx.fillStyle = "#FFD84A"; ctx.fillText(String(teamScore), W - 20, 14 + fs * 1.3);
+  ctx.font = `700 ${Math.round(fs * .8)}px "BIZ UDPGothic",sans-serif`; ctx.fillStyle = "#fff";
+  ctx.fillText(`健康な歯 ${healthy()} / ${order.length}`, W - 20, 14 + fs * 3.3);
+  // 下：歯医者さんゲージ
+  const gw = Math.min(W * 0.32, 420), gx = 20, gy = H - 52;
+  ctx.textAlign = "left"; ctx.font = `700 ${Math.round(fs * .75)}px "BIZ UDPGothic",sans-serif`; ctx.fillStyle = "#fff";
+  ctx.fillText("🦷 歯医者さんゲージ（みんなでたおすとたまる）", gx, gy - fs * 0.95);
+  ctx.fillStyle = "rgba(255,255,255,.2)"; rr(gx, gy, gw, 22, 11); ctx.fill();
+  ctx.fillStyle = "#6EE0C0"; rr(gx, gy, Math.max(22, gw * Math.min(1, gauge / gaugeMax())), 22, 11); ctx.fill();
+  if (shield > 0) { ctx.textAlign = "right"; ctx.fillStyle = "#9FD3FF"; ctx.font = `700 ${fs}px "BIZ UDPGothic",sans-serif`; ctx.fillText(`🛡️ フッ素バリア ${Math.ceil(shield)}秒`, W - 20, H - 60); }
+}
+function burst(x, y, c, n, sp) { for (let i = 0; i < n; i++) { const a = Math.random() * 7, v = sp * (0.3 + Math.random()); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, c, s: 2 + Math.random() * 3, life: .5, max: .5 }); } }
+function floatText(x, y, s, c) { texts.push({ x, y, s, c, life: 1.1 }); }
+
+// ---------------- 音 ----------------
+let ac = null;
+function beep(f, d) { if (!sound) return; try { ac = ac || new AudioContext(); const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; o.type = "square"; g.gain.value = 0.03; g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + d); o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + d); } catch {} }
+function fanfare() { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, .12), i * 110)); }
+
+// ---------------- ロビー ----------------
+function updateLobby() {
+  $("count").textContent = `参加 ${order.length} / ${MAX}人`;
+  $("startBtn").disabled = !order.length;
+  layout(); // スタート前から席を決めて、スマホに自分の歯を映す（練習できるように）
+}
+document.querySelectorAll("#diffRow .sbtn").forEach((b) => b.onclick = () => { diff = +b.dataset.d; document.querySelectorAll("#diffRow .sbtn").forEach((x) => x.classList.toggle("on", x === b)); });
+$("startBtn").onclick = () => { try { ac = ac || new AudioContext(); } catch {} startGame(); };
+$("botBtn").onclick = () => { for (let i = 0; i < 5 && order.length < MAX; i++) { const pid = "cpu" + Math.random().toString(36).slice(2, 8); players.set(pid, newPlayer(pid, "CPU" + (order.length + 1), true)); order.push(pid); } updateLobby(); };
+$("fsBtn").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+$("soundBtn").onclick = () => { sound = !sound; $("soundBtn").textContent = "音：" + (sound ? "オン" : "オフ"); };
+$("lobbyBtn").onclick = toLobby;
+addEventListener("keydown", (e) => { if (e.key === "Enter" && phase === "lobby" && order.length) startGame(); });
+
+(async () => {
+  try {
+    net = await Net.host(onMsg, onStatus);
+    $("url").textContent = net.joinUrl;
+    $("room").textContent = net.room || "なし";
+    if (!net.room) $("roomWrap").style.display = "none";
+    const qr = qrcode(0, "M"); qr.addData(net.joinUrl); qr.make();
+    $("qr").src = qr.createDataURL(8, 2);
+    onStatus("ok");
+  } catch (e) { $("mode").textContent = "通信の準備に失敗しました：" + e.message; }
+})();
+updateLobby();
+requestAnimationFrame(loop);
+// テスト用：?bots=30 でCPUを入れて自動スタート
+const qs = new URLSearchParams(location.search);
+if (qs.get("bots")) { const n = Math.min(MAX, +qs.get("bots")); for (let i = 0; i < n; i++) { const pid = "cpu" + i; players.set(pid, newPlayer(pid, "CPU" + (i + 1), true)); order.push(pid); } updateLobby(); if (qs.get("auto")) setTimeout(startGame, 300); }
+window.__game = { get phase() { return phase; }, players, order, skip: (s) => { waveT = s; }, start: startGame, dbg: () => { const r = {}; try { sendViews(); r.v = "ok"; } catch (e) { r.v = String(e.stack); } try { sendLayout(); r.l = "ok"; } catch (e) { r.l = String(e.stack); } r.seats = SEATS.length; r.conns = net && net.debug && net.debug(); return r; } };
+})();
+</script>
+</body>
+</html>
