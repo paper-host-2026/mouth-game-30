@@ -176,66 +176,108 @@ function germ(c, x, y, r, power, t) {
   if (power) { c.fillStyle = "#FFD84A"; c.beginPath(); c.moveTo(-r * .5, -r * .85); c.lineTo(-r * .3, -r * 1.25); c.lineTo(0, -r * .95); c.lineTo(r * .3, -r * 1.25); c.lineTo(r * .5, -r * .85); c.closePath(); c.fill(); }
   c.restore();
 }
+function star(c, x, y, r) { c.save(); c.translate(x, y); c.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2; const rr = i % 2 ? r * .45 : r; c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } c.closePath(); c.fillStyle = "#FFD84A"; c.fill(); c.restore(); }
+function bossBlob(c, x, y, r, t) {
+  c.save(); c.translate(x, y); c.beginPath();
+  for (let i = 0; i <= 14; i++) { const a = i / 14 * Math.PI * 2; const rr = r + Math.sin(a * 4 + t * 3) * r * 0.06; i ? c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : c.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+  c.closePath(); c.fillStyle = "#C8C46A"; c.fill(); c.lineWidth = 3; c.strokeStyle = "#7D7A2E"; c.stroke();
+  c.fillStyle = "#fff"; c.beginPath(); c.arc(-r * .32, -r * .12, r * .2, 0, 7); c.arc(r * .32, -r * .12, r * .2, 0, 7); c.fill();
+  c.fillStyle = "#111"; c.beginPath(); c.arc(-r * .28, -r * .08, r * .09, 0, 7); c.arc(r * .36, -r * .08, r * .09, 0, 7); c.fill();
+  c.fillStyle = "#FFD84A"; c.beginPath(); c.moveTo(-r * .5, -r * .7); c.lineTo(-r * .45, -r * 1.15); c.lineTo(-r * .2, -r * .9); c.lineTo(0, -r * 1.25); c.lineTo(r * .2, -r * .9); c.lineTo(r * .45, -r * 1.15); c.lineTo(r * .5, -r * .7); c.closePath(); c.fill();
+  c.restore();
+}
+// 自分の歯のうしろから、口の奥（まん中）を見る視点で描く
 function frame() {
   requestAnimationFrame(frame);
   if ($("pad").style.display !== "flex") return;
   const [CW, CH] = sizeCanvas(); const c = cx2; const now = performance.now();
-  c.fillStyle = "#3A0D1E"; c.fillRect(0, 0, CW, CH);
+  c.fillStyle = "#2A0C1C"; c.fillRect(0, 0, CW, CH);
   if (!lay || mySeat < 0 || !lay.seats[mySeat]) { c.fillStyle = "#E7CFE3"; c.font = "700 16px sans-serif"; c.textAlign = "center"; c.fillText("大きな画面とつながるのを待っています…", CW / 2, CH / 2); return; }
-  const S = lay.seats[mySeat]; const a0 = S[0] / 1000, ws = Math.abs(S[1] / 1000), T = lay.T / 1000;
-  const win = Math.max(ws * 2.6, 0.3);
-  const sc = Math.min(CW / (2 * Math.sin(Math.min(win, 1.4)) * 0.92), CH / 0.62);
+  const S = lay.seats[mySeat]; const a0 = S[0] / 1000, T = lay.T / 1000;
+  // カメラ：自分の歯の少し後ろ・少し上から、口のまん中に向けて見下ろす
+  const CAMY = 1.2, HC = 0.55, PS = 38 * Math.PI / 180, cps = Math.cos(PS), sps = Math.sin(PS);
   const rot = Math.PI / 2 - a0, cr = Math.cos(rot), sr = Math.sin(rot);
-  const ox = CW / 2, oy = CH - (1 + T * 0.9) * sc;
-  const P = (x, y) => [ox + (x * cr - y * sr) * sc, oy + (x * sr + y * cr) * sc];
+  const F = Math.min(CH * 0.8, CW * 1.1, CW * 0.13 / Math.max(T, 0.05));
+  const ox = CW / 2; let oy = 0;
+  const P = (x, y, h = 0) => { const lx = x * cr - y * sr, ly = x * sr + y * cr, fd = CAMY - ly, d = fd * cps + (HC - h) * sps; if (d < 0.07) return null; const yc = (h - HC) * cps + fd * sps; return { x: ox + lx * F / d, y: oy - yc * F / d, k: F / d, d }; };
+  { const t = P(Math.cos(a0), Math.sin(a0)); oy = CH * 0.88 - t.y; }
   const dt = Math.min(0.15, (now - vT) / 1000);
-  // 口の中
-  const g0 = c.createRadialGradient(ox, oy, sc * 0.1, ox, oy, sc * 1.25); g0.addColorStop(0, "#3A0D1E"); g0.addColorStop(0.72, "#7A1E3A"); g0.addColorStop(1, "#2A0C1C");
-  c.fillStyle = g0; c.fillRect(0, 0, CW, CH);
-  // 歯ぐき
   const shield = view && view.sd;
-  c.lineCap = "round"; c.lineWidth = T * 1.25 * sc; c.strokeStyle = shield ? "#9FD3FF" : "#F2A3B3";
+  // 口の奥（上）と床（下）
+  const hz = oy - sps / cps * F; // 地平線
+  const sky = c.createLinearGradient(0, 0, 0, CH); sky.addColorStop(0, "#14060F"); sky.addColorStop(Math.max(0, Math.min(1, hz / CH + 0.05)), "#3A0D1E"); sky.addColorStop(1, "#5A1830");
+  c.fillStyle = sky; c.fillRect(0, 0, CW, CH);
+  c.beginPath(); let first = true;
+  for (let i = 0; i <= 72; i++) { const a = i / 72 * Math.PI * 2; const p = P(Math.cos(a) * 1.22, Math.sin(a) * 1.22); if (!p) continue; first ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y); first = false; }
+  c.closePath();
+  const cc = P(0, 0) || { x: ox, y: CH * 0.4, k: F };
+  const fl = c.createRadialGradient(cc.x, cc.y, 4, cc.x, cc.y + CH * 0.3, CH * 0.9); fl.addColorStop(0, "#2A0714"); fl.addColorStop(0.35, "#7A1E3A"); fl.addColorStop(1, "#B0486A");
+  c.fillStyle = fl; c.fill();
+  // 歯ぐき（遠いほど細く）
+  c.lineCap = "round"; c.strokeStyle = shield ? "#9FD3FF" : "#F2A3B3";
   const up = lay.seats.filter((x) => x[1] > 0), lo = lay.seats.filter((x) => x[1] < 0);
-  [up, lo].forEach((list) => { if (!list.length) return; const f = list[0], l = list[list.length - 1]; const a1 = f[0] / 1000 - f[1] / 1000 * 0.6, a2 = l[0] / 1000 + l[1] / 1000 * 0.6; c.beginPath(); c.arc(ox, oy, sc, Math.min(a1, a2) + rot, Math.max(a1, a2) + rot); c.stroke(); });
+  [up, lo].forEach((list) => {
+    if (!list.length) return; const f = list[0], l = list[list.length - 1];
+    let a1 = f[0] / 1000 - f[1] / 1000 * 0.6, a2 = l[0] / 1000 + l[1] / 1000 * 0.6; if (a1 > a2) [a1, a2] = [a2, a1];
+    let prev = null; const n = 72;
+    for (let i = 0; i <= n; i++) { const a = a1 + (a2 - a1) * i / n; const p = P(Math.cos(a), Math.sin(a)); if (p && prev) { c.lineWidth = T * 1.25 * (p.k + prev.k) / 2; c.beginPath(); c.moveTo(prev.x, prev.y); c.lineTo(p.x, p.y); c.stroke(); } prev = p; }
+  });
   const ts = {}; if (view) view.ts.forEach((x) => (ts[x[0]] = x));
-  // 歯
+  const items = []; // 奥から順に描くために、深さ d をつけて集める
+  const push = (d, f) => items.push({ d, f });
+  // 歯と歯ブラシ
   lay.seats.forEach((st, j) => {
-    const b = st[0] / 1000; const [x, y] = P(Math.cos(b), Math.sin(b));
-    if (x < -80 || x > CW + 80 || y < -80 || y > CH + 80) return;
-    const info = ts[j] || [j, 100, [], 0, 0, 1]; const hp = info[1];
-    const tw = T * sc, th = T * 1.15 * sc;
-    c.save(); c.translate(x, y); c.rotate(b + rot + Math.PI / 2);
-    c.fillStyle = hp > 70 ? "#FFFFFF" : hp > 40 ? "#FFF1A8" : hp > 15 ? "#D9A066" : "#7A4A2A";
-    c.strokeStyle = j === mySeat ? "#FFD84A" : `hsl(${st[2]},85%,60%)`; c.lineWidth = j === mySeat ? 6 : 3;
-    rrect(c, -tw / 2, -th / 2, tw, th, tw * 0.3); c.fill(); c.stroke();
-    if (hp <= 15) { c.fillStyle = "#2A1208"; c.beginPath(); c.ellipse(0, 0, tw * .18, th * .16, 0, 0, 7); c.fill(); }
-    for (let k = 0; k < info[3]; k++) { c.fillStyle = "#9AA0A6"; c.beginPath(); c.arc(-tw * .36 + k * tw * .18, -th * .42, tw * .13, 0, 7); c.fill(); }
-    c.restore();
-    c.fillStyle = hp > 15 ? "#2A1530" : "#fff"; c.font = `700 ${Math.round(tw * .42)}px sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(j + 1), x, y);
-    // ついている菌
+    const b = st[0] / 1000; const p = P(Math.cos(b), Math.sin(b)); if (!p) return;
+    if (p.x < -200 || p.x > CW + 200) return;
+    const info = ts[j] || [j, 100, [], 0, 0, 1]; const hp = info[1]; const me = j === mySeat; const hue = st[2];
+    push(p.d, () => {
+      const tw = T * p.k, th = T * 1.2 * p.k, x0 = p.x - tw / 2, y0 = p.y - th * 0.8;
+      c.fillStyle = "rgba(0,0,0,.3)"; rrect(c, x0 + tw * 0.06, y0 + th * 0.1, tw, th, tw * 0.3); c.fill();
+      c.fillStyle = hp > 70 ? "#FFFFFF" : hp > 40 ? "#FFF1A8" : hp > 15 ? "#D9A066" : "#7A4A2A";
+      c.strokeStyle = me ? "#FFD84A" : `hsl(${hue},85%,60%)`; c.lineWidth = Math.max(1.5, (me ? 0.022 : 0.012) * p.k);
+      rrect(c, x0, y0, tw, th, tw * 0.3); c.fill(); c.stroke();
+      c.fillStyle = "rgba(255,255,255,.55)"; rrect(c, x0 + tw * 0.14, y0 + th * 0.1, tw * 0.18, th * 0.45, tw * 0.09); c.fill();
+      if (hp <= 15) { c.fillStyle = "#2A1208"; c.beginPath(); c.ellipse(p.x, y0 + th * 0.45, tw * .18, th * .16, 0, 0, 7); c.fill(); }
+      for (let k = 0; k < info[3]; k++) { c.fillStyle = "#9AA0A6"; c.beginPath(); c.arc(x0 + tw * 0.14 + k * tw * 0.18, y0 + th * 0.92, tw * .13, 0, 7); c.fill(); }
+      if (tw > 9) { c.fillStyle = hp > 15 ? "#2A1530" : "#fff"; c.font = `700 ${Math.round(tw * .46)}px sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(j + 1), p.x, y0 + th * 0.52); }
+      if (me) { c.font = "700 14px sans-serif"; c.textAlign = "center"; c.textBaseline = "top"; const ly = Math.min(y0 + th + 4, CH - 18); c.lineWidth = 4; c.strokeStyle = "#2A0C1C"; c.strokeText("▲ きみの歯", p.x, ly); c.fillStyle = "#FFD84A"; c.fillText("▲ きみの歯", p.x, ly); }
+    });
+    // ついている菌（歯の内側）
     info[2].forEach((code, k) => {
-      const a = b + (k - (info[2].length - 1) / 2) * 0.05 * Math.max(1, 0.3 / win); const [gx, gy] = P(Math.cos(a) * (1 - T * 0.8), Math.sin(a) * (1 - T * 0.8));
-      germ(c, gx, gy, (code >= 20 ? 0.04 : 0.03) * sc, code >= 20, now / 300 + k);
+      const a = b + (k - (info[2].length - 1) / 2) * 0.05; const g = P(Math.cos(a) * (1 - T * 0.8), Math.sin(a) * (1 - T * 0.8), 0.03); if (!g) return;
+      push(g.d, () => germ(c, g.x, g.y, (code >= 20 ? 0.045 : 0.035) * g.k, code >= 20, now / 300 + k));
     });
     // 歯ブラシ砲
-    const sa = b + (info[4] / 1000) * (st[1] / 1000); const [px, py] = P(Math.cos(sa) * (1 - T * 1.05), Math.sin(sa) * (1 - T * 1.05));
-    const me = j === mySeat; const pr = T * sc * (me ? 0.34 : 0.26);
-    c.save(); c.translate(px, py); c.rotate(sa + rot + Math.PI);
-    c.fillStyle = `hsl(${st[2]},85%,60%)`; c.beginPath(); c.arc(0, 0, pr, 0, 7); c.fill();
-    if (me) { c.lineWidth = 3; c.strokeStyle = "#fff"; c.stroke(); }
-    c.fillStyle = "#fff"; c.beginPath(); c.moveTo(pr * 1.5, 0); c.lineTo(pr * .5, -pr * .5); c.lineTo(pr * .5, pr * .5); c.closePath(); c.fill();
-    c.restore();
-    if (me) { const [lx, ly] = P(Math.cos(b) * (1 + T * 0.9), Math.sin(b) * (1 + T * 0.9)); c.fillStyle = "#FFD84A"; c.font = "700 14px sans-serif"; c.fillText("▲ きみの歯", lx, Math.min(ly, CH - 10)); }
+    const sa = b + (info[4] / 1000) * (st[1] / 1000), rr0 = 1 - T * 1.05;
+    const q = P(Math.cos(sa) * rr0, Math.sin(sa) * rr0, 0.03), qg = P(Math.cos(sa) * rr0, Math.sin(sa) * rr0); if (!q) return;
+    push(me ? 0 : q.d, () => { // 自分の歯ブラシは、いつもいちばん手前に描く
+      const pr = T * (me ? 0.3 : 0.27) * q.k;
+      if (qg) { c.fillStyle = "rgba(20,0,10,.35)"; c.beginPath(); c.ellipse(qg.x, qg.y, pr, pr * 0.35, 0, 0, 7); c.fill(); }
+      const ang = Math.atan2(cc.y - q.y, cc.x - q.x);
+      c.save(); c.translate(q.x, q.y); c.rotate(ang);
+      c.fillStyle = `hsl(${hue},85%,60%)`; c.beginPath(); c.arc(0, 0, pr, 0, 7); c.fill();
+      if (me) { c.lineWidth = 3; c.strokeStyle = "#fff"; c.stroke(); }
+      c.fillStyle = "#fff"; c.beginPath(); c.moveTo(pr * 1.45, 0); c.lineTo(pr * .45, -pr * .5); c.lineTo(pr * .45, pr * .5); c.closePath(); c.fill();
+      c.restore();
+    });
+    // ねらいの点線（自分だけ）：泡が飛ぶ道すじ
+    if (me) for (let i = 1; i <= 7; i++) { const f = i / 8; const x = Math.cos(sa) * rr0 * (1 - f * 0.76), y = Math.sin(sa) * rr0 * (1 - f * 0.76); const h = Math.sin(f * Math.PI) * 0.16 + 0.03; const g = P(x, y, h); if (!g) continue; push(0.0001, () => { c.fillStyle = "rgba(255,216,74,.6)"; c.beginPath(); c.arc(g.x, g.y, Math.max(1.5, 0.006 * g.k), 0, 7); c.fill(); }); }
   });
   if (view) {
-    const mv = (e) => P(e[0] / 1000 + e[2] / 1000 * dt, e[1] / 1000 + e[3] / 1000 * dt);
-    view.u.forEach((e) => { const [x, y] = mv(e); const h = 0.022 * sc; c.fillStyle = "#fff"; rrect(c, x - h, y - h, h * 2, h * 2, h * .3); c.fill(); });
-    view.st.forEach((e) => { const [x, y] = mv(e); const r = 0.038 * sc; c.save(); c.translate(x, y); c.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2; const rr = i % 2 ? r * .45 : r; c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } c.closePath(); c.fillStyle = "#FFD84A"; c.fill(); c.restore(); });
-    view.g.forEach((e, k) => { const [x, y] = mv(e); germ(c, x, y, (e[4] ? 0.04 : 0.028) * sc, !!e[4], now / 300 + k); });
-    view.s.forEach((e) => { const x0 = e[0] / 1000 + e[2] / 1000 * dt, y0 = e[1] / 1000 + e[3] / 1000 * dt; if (Math.hypot(x0, y0) < 0.05) return; const [x, y] = P(x0, y0); c.beginPath(); c.arc(x, y, Math.max(4, 0.014 * sc), 0, 7); c.fillStyle = "rgba(255,255,255,.92)"; c.fill(); c.lineWidth = 2.5; c.strokeStyle = `hsl(${e[4]},85%,60%)`; c.stroke(); });
-    if (view.b) { c.fillStyle = "rgba(0,0,0,.45)"; rrect(c, 10, 8, CW - 20, 30, 10); c.fill(); c.fillStyle = "#FF5E5B"; rrect(c, 14, 12, (CW - 28) * view.b[1] / 100, 22, 8); c.fill(); c.fillStyle = "#fff"; c.font = "700 14px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(`↑ 口のまん中に 歯垢キング（のこり${view.b[1]}%）`, CW / 2, 23); }
+    const mv = (e) => [e[0] / 1000 + e[2] / 1000 * dt, e[1] / 1000 + e[3] / 1000 * dt];
+    view.u.forEach((e) => { const [x, y] = mv(e); const p = P(x, y, 0.04); if (!p) return; push(p.d, () => { const h = 0.022 * p.k; c.fillStyle = "#fff"; rrect(c, p.x - h, p.y - h, h * 2, h * 2, h * .3); c.fill(); }); });
+    view.st.forEach((e) => { const [x, y] = mv(e); const p = P(x, y, 0.06); if (!p) return; push(p.d, () => star(c, p.x, p.y, 0.04 * p.k)); });
+    view.g.forEach((e, k) => { const [x, y] = mv(e); const p = P(x, y, 0.04), s = P(x, y); if (!p) return; const r = (e[4] ? 0.05 : 0.036) * p.k; push(p.d, () => { if (s) { c.fillStyle = "rgba(20,0,10,.35)"; c.beginPath(); c.ellipse(s.x, s.y, r, r * 0.3, 0, 0, 7); c.fill(); } germ(c, p.x, p.y, r, !!e[4], now / 300 + k); }); });
+    view.s.forEach((e) => { const [x, y] = mv(e); if (Math.hypot(x, y) < 0.05) return; const h = (e[5] || 30) / 1000; const p = P(x, y, h), s = P(x, y); if (!p) return; push(p.d, () => { const r = Math.max(2, 0.017 * p.k); if (s) { c.fillStyle = "rgba(20,0,10,.3)"; c.beginPath(); c.ellipse(s.x, s.y, r * 0.8, r * 0.25, 0, 0, 7); c.fill(); } c.beginPath(); c.arc(p.x, p.y, r, 0, 7); c.fillStyle = "rgba(255,255,255,.95)"; c.fill(); c.lineWidth = Math.max(1.5, r * 0.3); c.strokeStyle = `hsl(${e[4]},85%,60%)`; c.stroke(); c.fillStyle = "#fff"; c.beginPath(); c.arc(p.x - r * .35, p.y - r * .35, r * .3, 0, 7); c.fill(); }); });
+    if (view.b) {
+      const b = view.b, br = b[0] / 1000, p = P(0, 0, -0.06);
+      if (p) push(p.d, () => bossBlob(c, p.x, p.y, br * p.k, now / 1000));
+      (b[3] || []).forEach((oa) => { const a = oa / 1000 + b[2] / 1000; const q = P(Math.cos(a) * br * 1.45, Math.sin(a) * br * 1.45, 0.02); if (q) push(q.d, () => { const h = 0.02 * q.k; c.fillStyle = "#fff"; rrect(c, q.x - h, q.y - h, h * 2, h * 2, h * .3); c.fill(); }); });
+    }
   }
-  if (shield) { c.fillStyle = "#9FD3FF"; c.font = "700 15px sans-serif"; c.textAlign = "left"; c.textBaseline = "top"; c.fillText("🛡️ フッ素バリア中", 12, view && view.b ? 44 : 10); }
+  items.sort((a, b) => b.d - a.d).forEach((o) => o.f());
+  if (view && view.b) { c.fillStyle = "rgba(0,0,0,.45)"; rrect(c, 10, 6, CW - 20, 22, 8); c.fill(); c.fillStyle = "#FF5E5B"; rrect(c, 13, 9, (CW - 26) * view.b[1] / 100, 16, 6); c.fill(); c.fillStyle = "#fff"; c.font = "700 12px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(`歯垢キング のこり${view.b[1]}%　ねらって撃て！`, CW / 2, 17); }
+  if (shield) { c.fillStyle = "#9FD3FF"; c.font = "700 15px sans-serif"; c.textAlign = "left"; c.textBaseline = "top"; c.fillText("🛡️ フッ素バリア中", 12, view && view.b ? 34 : 10); }
 }
 requestAnimationFrame(frame);
 

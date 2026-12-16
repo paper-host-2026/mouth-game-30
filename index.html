@@ -120,10 +120,13 @@ function newPlayer(pid, name, bot = false) {
 function sendSeat(p) { if (!p.bot && net) net.send(p.pid, { t: "seat", seat: order.indexOf(p.pid) + 1, name: p.name, hue: p.hue }); }
 
 // ---------------- 配置 ----------------
+// 立体表示のカメラ（42°＝斜め上から見下ろす角度）
+const CAM = { phi: 42 * Math.PI / 180, D: 3 };
+let VK = 1, VOX = 0, VOY = 0;
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  cx = W / 2; cy = H / 2 + H * 0.02; R = Math.min(H * 0.40, W * 0.40);
+  cx = W / 2; cy = H / 2 + H * 0.02; R = Math.min(H * 0.40, W * 0.40); setView();
 }
 addEventListener("resize", resize); resize();
 
@@ -147,7 +150,8 @@ function fire(p) {
   const T = toothSize(); const c = posOf(p, R - T * 1.05);
   const dx = cx - c.x, dy = cy - c.y, d = Math.hypot(dx, dy); const sp = H * 0.85;
   // 泡は口の中心の手前で消える（30人分の泡が中心に集まって、生まれたての菌をすぐ倒してしまわないように）
-  shots.push({ x: c.x, y: c.y, vx: dx / d * sp, vy: dy / d * sp, p, life: (d - (boss ? 0 : R * 0.24)) / sp });
+  const life = (d - (boss ? 0 : R * 0.24)) / sp;
+  shots.push({ x: c.x, y: c.y, vx: dx / d * sp, vy: dy / d * sp, p, life, L0: life });
   p.cool = (0.17) * (1 + p.tartar * 0.25) * (p.hp <= 0 ? 1.6 : 1);
 }
 function press(p) {
@@ -377,89 +381,130 @@ function sendViews() {
   const sp = (v) => q(v / R);
   order.forEach((pid, i) => {
     const p = players.get(pid); if (p.bot || !p.online || !SEATS[i]) return;
-    const base = SEATS[i].base, win = Math.max(Math.abs(SEATS[i].w) * 2.6, 0.3);
-    const inW = (a, r) => { let d = a - base; d = Math.atan2(Math.sin(d), Math.cos(d)); return Math.abs(d) < win && r < 1.3; };
+    // スマホは「自分の歯の後ろから口の奥を見る」視点。その視界に入るものだけを送る
+    const base = SEATS[i].base, rot = Math.PI / 2 - base, cr = Math.cos(rot), sr = Math.sin(rot);
+    const inV = (x, y) => { const lx = x * cr - y * sr, ly = x * sr + y * cr, fd = 1.38 - ly; return fd > 0.12 && Math.abs(lx) < fd * 0.8 + 0.15 && Math.hypot(x, y) < 1.4; };
+    const sv = S.filter(([e, s]) => e[3] > 0.05 && inV(e[0], e[1]));
+    const mine = sv.filter(([, s]) => s.p === p), others = sv.filter(([, s]) => s.p !== p).slice(-40);
     const v = {
       t: "v", ph: phase, sd: shield > 0 ? 1 : 0,
-      g: G.filter(([e]) => inW(e[2], e[3])).map(([e, g]) => [q(e[0]), q(e[1]), sp(g.vx || 0), sp(g.vy || 0), g.power ? 1 : 0]),
-      s: S.filter(([e]) => e[3] > 0.05 && inW(e[2], e[3])).map(([e, s]) => [q(e[0]), q(e[1]), sp(s.vx), sp(s.vy), Math.round(s.p.hue)]),
-      u: U.filter(([e]) => inW(e[2], e[3])).map(([e, u]) => [q(e[0]), q(e[1]), sp(u.vx), sp(u.vy)]),
-      st: ST.filter(([e]) => inW(e[2], e[3])).map(([e, u]) => [q(e[0]), q(e[1]), sp(u.vx), sp(u.vy)]),
+      g: G.filter(([e]) => inV(e[0], e[1])).map(([e, g]) => [q(e[0]), q(e[1]), sp(g.vx || 0), sp(g.vy || 0), g.power ? 1 : 0]),
+      s: others.concat(mine).map(([e, s]) => [q(e[0]), q(e[1]), sp(s.vx), sp(s.vy), Math.round(s.p.hue), q(shotH(s))]),
+      u: U.filter(([e]) => inV(e[0], e[1])).map(([e, u]) => [q(e[0]), q(e[1]), sp(u.vx), sp(u.vy)]),
+      st: ST.filter(([e]) => inV(e[0], e[1])).map(([e, u]) => [q(e[0]), q(e[1]), sp(u.vx), sp(u.vy)]),
       ts: [],
     };
-    order.forEach((pid2, j) => { if (!SEATS[j] || !inW(SEATS[j].base, 1)) return; const o = players.get(pid2); v.ts.push([j, Math.round(o.hp), o.stuck.map((g) => (g.power ? 2 : 1) * 10 + Math.min(9, Math.floor(g.age))), o.tartar, q(o.s), o.online ? 1 : 0]); });
+    order.forEach((pid2, j) => { if (!SEATS[j] || !inV(Math.cos(SEATS[j].base), Math.sin(SEATS[j].base))) return; const o = players.get(pid2); v.ts.push([j, Math.round(o.hp), o.stuck.map((g) => (g.power ? 2 : 1) * 10 + Math.min(9, Math.floor(g.age))), o.tartar, q(o.s), o.online ? 1 : 0]); });
     if (boss) v.b = [q(boss.r / R), Math.round(boss.hp / boss.max * 100), q(boss.ang), boss.orbit.map((o) => (o.alive ? q(o.a) : null)).filter((x) => x !== null)];
     net.send(pid, v);
   });
 }
 
 // ---------------- 描画 ----------------
+// ---------------- 立体表示（口を手前の斜め上から見下ろす） ----------------
+// ゲームの計算は真上から見た平面のまま。描くときだけ遠近法で画面に写す。
+function setView() {
+  const s = Math.sin(CAM.phi), c = Math.cos(CAM.phi), D = CAM.D, E = 1.22;
+  const yN = c * E / (D - E * s) * D, yF = c * E / (D + E * s) * D, xN = E * D / (D - E * s);
+  VK = Math.min((H * 0.84) / (yN + yF), (W * 0.98) / (2 * xN));
+  VOX = W / 2; VOY = H * 0.52 - VK * (yN - yF) / 2;
+}
+// ゲーム座標 (x, y) と高さ h（R 単位）→ 画面の座標と大きさの倍率 k
+function pj(x, y, h = 0) {
+  const u = (x - cx) / R, v = (y - cy) / R, s = Math.sin(CAM.phi), c = Math.cos(CAM.phi);
+  const d = CAM.D - v * s - h * c, k = CAM.D / d;
+  return { x: VOX + u * VK * k, y: VOY + (v * c - h * s) * VK * k, k: k * VK / R };
+}
+function shadow(p, r) { ctx.fillStyle = "rgba(20,0,10,.35)"; ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * Math.cos(CAM.phi) * 0.6, 0, 0, Math.PI * 2); ctx.fill(); }
+function shotH(s) { const pr = s.L0 ? Math.min(1, Math.max(0, 1 - s.life / s.L0)) : 0.5; return Math.sin(pr * Math.PI) * 0.16 + 0.03; }
+
 function draw() {
   const T = toothSize();
   ctx.clearRect(0, 0, W, H);
-  // 背景と口
-  ctx.fillStyle = "#1E0E22"; ctx.fillRect(0, 0, W, H);
-  let gr = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 1.25);
-  gr.addColorStop(0, "#3A0D1E"); gr.addColorStop(0.72, "#7A1E3A"); gr.addColorStop(1, "#2A0C1C");
-  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(cx, cy, R * 1.22, 0, Math.PI * 2); ctx.fill();
-  // 歯ぐき
-  ctx.lineWidth = T * 1.25; ctx.strokeStyle = shield > 0 ? "#9FD3FF" : "#F2A3B3";
+  // 背景と口（床）
+  const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, "#14060F"); bg.addColorStop(1, "#2A0C1C");
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  const c0 = pj(cx, cy);
+  ctx.beginPath(); for (let i = 0; i <= 64; i++) { const a = i / 64 * Math.PI * 2; const p = pj(cx + Math.cos(a) * R * 1.22, cy + Math.sin(a) * R * 1.22); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }
+  let gr = ctx.createRadialGradient(c0.x, c0.y, VK * 0.08, c0.x, c0.y + VK * 0.25, VK * 1.35);
+  gr.addColorStop(0, "#2A0714"); gr.addColorStop(0.55, "#7A1E3A"); gr.addColorStop(1, "#A33A58");
+  ctx.fillStyle = gr; ctx.fill();
+  // 歯ぐき（遠いほど細く）
+  const gum = shield > 0 ? "#9FD3FF" : "#F2A3B3";
   if (SEATS.length) {
     const up = SEATS.filter((s) => s.w > 0), lo = SEATS.filter((s) => s.w < 0);
-    const band = (list) => { if (!list.length) return; const a0 = list[0].base - list[0].w * 0.6, a1 = list[list.length - 1].base + list[list.length - 1].w * 0.6; ctx.beginPath(); ctx.arc(cx, cy, R, Math.min(a0, a1), Math.max(a0, a1)); ctx.stroke(); };
-    ctx.lineCap = "round"; band(up); band(lo);
+    const band = (list) => {
+      if (!list.length) return; let a0 = list[0].base - list[0].w * 0.6, a1 = list[list.length - 1].base + list[list.length - 1].w * 0.6;
+      if (a0 > a1) [a0, a1] = [a1, a0];
+      ctx.lineCap = "round"; ctx.strokeStyle = gum; let prev = null; const n = 48;
+      for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; const p = pj(cx + Math.cos(a) * R, cy + Math.sin(a) * R); if (prev) { ctx.lineWidth = T * 1.25 * (p.k + prev.k) / 2; ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(p.x, p.y); ctx.stroke(); } prev = p; }
+    };
+    band(up); band(lo);
   }
-  if (shield > 0) { ctx.save(); ctx.globalAlpha = 0.25 + 0.15 * Math.sin(performance.now() / 120); ctx.strokeStyle = "#7FC8FF"; ctx.lineWidth = T * 1.9; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  if (shield > 0) { ctx.save(); ctx.globalAlpha = 0.25 + 0.15 * Math.sin(performance.now() / 120); ctx.strokeStyle = "#7FC8FF"; ctx.lineWidth = T * 1.6 * c0.k; ctx.beginPath(); for (let i = 0; i <= 64; i++) { const a = i / 64 * Math.PI * 2; const p = pj(cx + Math.cos(a) * R, cy + Math.sin(a) * R, 0.05); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); } ctx.stroke(); ctx.restore(); }
+  // 奥の歯（上の歯）
+  const back = [], front = [];
+  order.forEach((pid, i) => { if (!SEATS[i]) return; (Math.sin(SEATS[i].base) < 0 ? back : front).push(i); });
+  back.forEach((i) => drawSeat(players.get(order[i]), i, T));
   // ボス
   if (boss) drawBoss();
-  // 砂糖・星
-  sugars.forEach((s) => { ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.life); ctx.fillStyle = "#FFFFFF"; rr(-10, -10, 20, 20, 4); ctx.fill(); ctx.fillStyle = "#E6E6F2"; ctx.fillRect(-10, 2, 20, 8); ctx.restore(); });
-  stars.forEach((s) => drawStar(s.x, s.y, 17, "#FFD84A"));
-  // 菌
-  germs.forEach(drawGerm);
-  // 弾
-  shots.forEach((s) => { ctx.beginPath(); ctx.arc(s.x, s.y, 6, 0, Math.PI * 2); ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = s.p.color; ctx.stroke(); });
-  // 歯とプレイヤー
-  order.forEach((pid, i) => { const p = players.get(pid); if (SEATS[i]) drawSeat(p, i, T); });
+  // 砂糖・星・菌・泡（奥から順に）
+  const objs = [];
+  sugars.forEach((s) => objs.push({ y: s.y, f: () => { const p = pj(s.x, s.y, 0.04); shadow(pj(s.x, s.y), 9 * p.k); ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(s.life); const z = 10 * p.k; ctx.fillStyle = "#FFFFFF"; rr(-z, -z, z * 2, z * 2, z * 0.4); ctx.fill(); ctx.fillStyle = "#E6E6F2"; ctx.fillRect(-z, z * 0.2, z * 2, z * 0.8); ctx.restore(); } }));
+  stars.forEach((s) => objs.push({ y: s.y, f: () => { const p = pj(s.x, s.y, 0.06); shadow(pj(s.x, s.y), 12 * p.k); drawStar(p.x, p.y, 17 * p.k, "#FFD84A"); } }));
+  germs.forEach((g) => objs.push({ y: g.y, f: () => { const p = pj(g.x, g.y, 0.04); shadow(pj(g.x, g.y), g.r * p.k); drawGerm({ x: p.x, y: p.y, r: g.r * p.k, power: g.power, t: g.t }); } }));
+  shots.forEach((s) => objs.push({ y: s.y, f: () => { const p = pj(s.x, s.y, shotH(s)); shadow(pj(s.x, s.y), 4 * p.k); const r = Math.max(2.5, 6.5 * p.k); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.fill(); ctx.lineWidth = Math.max(1.5, 2.5 * p.k); ctx.strokeStyle = s.p.color; ctx.stroke(); ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.beginPath(); ctx.arc(p.x - r * 0.35, p.y - r * 0.35, r * 0.3, 0, 7); ctx.fill(); } }));
+  objs.sort((a, b) => a.y - b.y).forEach((o) => o.f());
+  // 手前の歯（下の歯）
+  front.forEach((i) => drawSeat(players.get(order[i]), i, T));
   // 粒・文字
-  parts.forEach((q) => { ctx.globalAlpha = Math.max(0, q.life / q.max); ctx.fillStyle = q.c; ctx.beginPath(); ctx.arc(q.x, q.y, q.s, 0, Math.PI * 2); ctx.fill(); });
+  parts.forEach((q) => { const p = pj(q.x, q.y, 0.05); ctx.globalAlpha = Math.max(0, q.life / q.max); ctx.fillStyle = q.c; ctx.beginPath(); ctx.arc(p.x, p.y, q.s * p.k, 0, Math.PI * 2); ctx.fill(); });
   ctx.globalAlpha = 1;
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  texts.forEach((t) => { ctx.globalAlpha = Math.min(1, t.life); ctx.font = `700 ${Math.round(H * 0.026)}px "BIZ UDPGothic",sans-serif`; ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.strokeText(t.s, t.x, t.y); ctx.fillStyle = t.c; ctx.fillText(t.s, t.x, t.y); });
+  texts.forEach((t) => { const p = pj(t.x, t.y, 0.12); ctx.globalAlpha = Math.min(1, t.life); ctx.font = `700 ${Math.round(H * 0.026)}px "BIZ UDPGothic",sans-serif`; ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.strokeText(t.s, p.x, p.y); ctx.fillStyle = t.c; ctx.fillText(t.s, p.x, p.y); });
   ctx.globalAlpha = 1;
   drawHud();
 }
 function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 function drawSeat(p, i, T) {
-  const tp = toothPos(i);
-  ctx.save(); ctx.translate(tp.x, tp.y); ctx.rotate(tp.a + Math.PI / 2);
-  const hp = p.hp; const col = hp > 70 ? "#FFFFFF" : hp > 40 ? "#FFF1A8" : hp > 15 ? "#D9A066" : "#7A4A2A";
-  const tw = T, th = T * 1.15;
-  ctx.fillStyle = col; ctx.strokeStyle = p.online ? p.color : "#777"; ctx.lineWidth = 3;
-  rr(-tw / 2, -th / 2, tw, th, tw * 0.3); ctx.fill(); ctx.stroke();
-  if (hp <= 15) { ctx.fillStyle = "#2A1208"; ctx.beginPath(); ctx.ellipse(0, -th * 0.05, tw * 0.18, th * 0.16, 0, 0, Math.PI * 2); ctx.fill(); }
-  // 歯石（外側＝歯ぐきぎわ）
-  for (let k = 0; k < p.tartar; k++) { ctx.fillStyle = "#9AA0A6"; ctx.beginPath(); ctx.arc(-tw * 0.36 + k * tw * 0.18, -th * 0.42, tw * 0.13, 0, Math.PI * 2); ctx.fill(); }
-  // 番号
-  ctx.fillStyle = hp > 15 ? "#2A1530" : "#fff"; ctx.font = `700 ${Math.round(T * 0.42)}px "BIZ UDPGothic",sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.rotate(-(tp.a + Math.PI / 2)); ctx.fillText(String(i + 1), 0, 0);
-  ctx.restore();
+  const tp = toothPos(i); const b = pj(tp.x, tp.y); const k = b.k;
+  const isFront = Math.sin(tp.a) > 0; // 手前の歯は、内側（菌・歯ブラシ）を先に描いて歯の後ろに見せる
+  const inner = () => {
   // 付いている菌（内側）
-  p.stuck.forEach((g, k) => {
-    const a = tp.a + (k - (p.stuck.length - 1) / 2) * 0.05;
-    const rr2 = R - T * 0.75; const x = cx + Math.cos(a) * rr2, y = cy + Math.sin(a) * rr2;
-    drawGerm({ x, y, r: g.power ? 13 : 10, power: g.power, t: performance.now() / 300 + k, stuck: true, age: g.age });
+  p.stuck.forEach((g, q) => {
+    const a = tp.a + (q - (p.stuck.length - 1) / 2) * 0.05;
+    const r2 = R - T * 0.75; const s = pj(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2, 0.03);
+    drawGerm({ x: s.x, y: s.y, r: (g.power ? 13 : 10) * s.k, power: g.power, t: performance.now() / 300 + q, stuck: true, age: g.age });
   });
-  // 名前（外側）
-  const nr = R + T * 1.1; const nx = cx + Math.cos(tp.a) * nr, ny = cy + Math.sin(tp.a) * nr;
-  ctx.font = `700 ${Math.max(11, Math.round(T * 0.32))}px "BIZ UDPGothic",sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.fillStyle = p.online ? p.color : "#888"; ctx.fillText(p.name.slice(0, 6), nx, ny);
   // 歯ブラシ砲（動く）
-  const c = posOf(p, R - T * 1.05);
-  ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.a + Math.PI);
-  ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(0, 0, T * 0.26, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(T * 0.38, 0); ctx.lineTo(T * 0.12, -T * 0.13); ctx.lineTo(T * 0.12, T * 0.13); ctx.closePath(); ctx.fill();
+  const c = posOf(p, R - T * 1.05); const cp = pj(c.x, c.y, 0.03), cc = pj(cx, cy);
+  const ang = Math.atan2(cc.y - cp.y, cc.x - cp.x), pr = T * 0.27 * cp.k;
+  shadow(pj(c.x, c.y), pr);
+  ctx.save(); ctx.translate(cp.x, cp.y); ctx.rotate(ang);
+  ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(0, 0, pr, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(pr * 1.45, 0); ctx.lineTo(pr * 0.45, -pr * 0.5); ctx.lineTo(pr * 0.45, pr * 0.5); ctx.closePath(); ctx.fill();
   ctx.restore();
+  };
+  if (isFront) inner();
+  const hp = p.hp; const col = hp > 70 ? "#FFFFFF" : hp > 40 ? "#FFF1A8" : hp > 15 ? "#D9A066" : "#7A4A2A";
+  const tw = T * k, th = T * 1.2 * k;
+  // 立っている歯（側面の影＋正面）
+  const x0 = b.x - tw / 2, y0 = b.y - th * 0.8;
+  ctx.fillStyle = "rgba(0,0,0,.28)"; rr(x0 + tw * 0.06, y0 + th * 0.12, tw, th, tw * 0.3); ctx.fill();
+  ctx.fillStyle = col; ctx.strokeStyle = p.online ? p.color : "#777"; ctx.lineWidth = Math.max(2, 3 * k * R / VK);
+  rr(x0, y0, tw, th, tw * 0.3); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,.55)"; rr(x0 + tw * 0.14, y0 + th * 0.1, tw * 0.18, th * 0.45, tw * 0.09); ctx.fill();
+  if (hp <= 15) { ctx.fillStyle = "#2A1208"; ctx.beginPath(); ctx.ellipse(b.x, y0 + th * 0.45, tw * 0.18, th * 0.16, 0, 0, Math.PI * 2); ctx.fill(); }
+  // 歯石（歯ぐきぎわ）
+  for (let q = 0; q < p.tartar; q++) { ctx.fillStyle = "#9AA0A6"; ctx.beginPath(); ctx.arc(x0 + tw * 0.14 + q * tw * 0.18, y0 + th * 0.92, tw * 0.13, 0, Math.PI * 2); ctx.fill(); }
+  // 番号
+  ctx.fillStyle = hp > 15 ? "#2A1530" : "#fff"; ctx.font = `700 ${Math.round(T * 0.46 * k)}px "BIZ UDPGothic",sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(String(i + 1), b.x, y0 + th * 0.52);
+  // 名前（外側）
+  const nr = R + T * (Math.sin(tp.a) > 0 ? 0.75 : 1.15); const n = pj(cx + Math.cos(tp.a) * nr, cy + Math.sin(tp.a) * nr);
+  ctx.font = `700 ${Math.max(11, Math.round(T * 0.34 * n.k))}px "BIZ UDPGothic",sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = p.online ? p.color : "#888"; ctx.fillText(p.name.slice(0, 6), n.x, n.y + (Math.sin(tp.a) > 0 ? T * 0.25 * n.k : -th * 0.6));
+  if (!isFront) inner();
 }
 function drawGerm(g) {
   const wob = Math.sin((g.t || 0) * 6) * 1.5;
@@ -476,8 +521,10 @@ function drawGerm(g) {
   ctx.restore();
 }
 function drawBoss() {
-  const r = boss.r * (1 + Math.sin(performance.now() / 300) * 0.04);
-  ctx.save(); ctx.translate(cx, cy);
+  const c = pj(cx, cy, 0.14), k = c.k;
+  shadow(pj(cx, cy), boss.r * k * 0.9);
+  const r = boss.r * k * (1 + Math.sin(performance.now() / 300) * 0.04);
+  ctx.save(); ctx.translate(c.x, c.y);
   ctx.beginPath(); const n = 14;
   for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2 + boss.ang * 0.3; const rr2 = r + Math.sin(a * 4 + performance.now() / 200) * r * 0.06; i ? ctx.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2) : ctx.moveTo(Math.cos(a) * rr2, Math.sin(a) * rr2); }
   ctx.closePath(); ctx.fillStyle = "#C8C46A"; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = "#7D7A2E"; ctx.stroke();
@@ -486,12 +533,12 @@ function drawBoss() {
   ctx.strokeStyle = "#111"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, r * .35, r * .25, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
   ctx.fillStyle = "#FFD84A"; ctx.beginPath(); ctx.moveTo(-r * .5, -r * .7); ctx.lineTo(-r * .45, -r * 1.15); ctx.lineTo(-r * .2, -r * .9); ctx.lineTo(0, -r * 1.25); ctx.lineTo(r * .2, -r * .9); ctx.lineTo(r * .45, -r * 1.15); ctx.lineTo(r * .5, -r * .7); ctx.closePath(); ctx.fill();
   ctx.restore();
-  boss.orbit.forEach((o) => { if (!o.alive) return; const x = cx + Math.cos(o.a + boss.ang) * boss.r * 1.45, y = cy + Math.sin(o.a + boss.ang) * boss.r * 1.45; ctx.fillStyle = "#fff"; rr(x - 9, y - 9, 18, 18, 4); ctx.fill(); });
+  boss.orbit.forEach((o) => { if (!o.alive) return; const p = pj(cx + Math.cos(o.a + boss.ang) * boss.r * 1.45, cy + Math.sin(o.a + boss.ang) * boss.r * 1.45, 0.14); const z = 9 * p.k; ctx.fillStyle = "#fff"; rr(p.x - z, p.y - z, z * 2, z * 2, z * 0.4); ctx.fill(); });
   // HP
-  const bw = R * 0.7, bx = cx - bw / 2, by = cy + boss.r * 1.9;
+  const bw = Math.min(W * 0.4, VK * 0.7), bx = c.x - bw / 2, by = c.y - r * 1.6 - 16;
   ctx.fillStyle = "rgba(0,0,0,.5)"; rr(bx, by, bw, 14, 7); ctx.fill();
   ctx.fillStyle = "#FF5E5B"; rr(bx, by, bw * Math.max(0, boss.hp / boss.max), 14, 7); ctx.fill();
-  ctx.fillStyle = "#fff"; ctx.font = `700 ${Math.round(H * 0.022)}px "BIZ UDPGothic",sans-serif`; ctx.textAlign = "center"; ctx.fillText("歯垢キング", cx, by - 12);
+  ctx.fillStyle = "#fff"; ctx.font = `700 ${Math.round(H * 0.022)}px "BIZ UDPGothic",sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.fillText("歯垢キング", c.x, by - 6);
 }
 function drawStar(x, y, r, c) { ctx.save(); ctx.translate(x, y); ctx.rotate(performance.now() / 500); ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2; const rr2 = i % 2 ? r * .45 : r; ctx.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2); } ctx.closePath(); ctx.fillStyle = c; ctx.fill(); ctx.fillStyle = "#7A5A00"; ctx.font = `700 ${r * .8}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.rotate(-performance.now() / 500); ctx.fillText("F", 0, 1); ctx.restore(); }
 function drawHud() {
