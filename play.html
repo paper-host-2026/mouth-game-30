@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1E0E22">
+<title>コントローラー｜みんなでみがけ！ミュータンス大作戦</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#1E0E22;color:#fff;font-family:"BIZ UDPGothic","Hiragino Sans","Meiryo",system-ui,sans-serif;overscroll-behavior:none}
+body{display:flex;flex-direction:column;height:100dvh;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+button{font:inherit;border:none;cursor:pointer}
+#join{flex:1;display:flex;flex-direction:column;justify-content:center;padding:24px;gap:14px;max-width:460px;margin:0 auto;width:100%}
+#join h1{font-size:26px;margin:0;line-height:1.3}
+#join p{margin:0;color:#E7CFE3;line-height:1.6}
+#join input{font:inherit;font-size:22px;padding:14px;border-radius:14px;border:none;width:100%}
+#join button{background:#FF5E5B;color:#fff;font-size:22px;font-weight:700;padding:16px;border-radius:16px}
+#pad{flex:1;display:none;flex-direction:column}
+#top{padding:8px 12px;display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.06)}
+#seat{width:48px;height:48px;border-radius:16px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;color:#2A1530;flex:none}
+#who{flex:1;min-width:0}
+#who b{display:block;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#who small{color:#E7CFE3;font-size:13px}
+#score{font-size:24px;font-weight:700;color:#FFD84A;text-align:right}
+#score small{display:block;font-size:11px;color:#E7CFE3;font-weight:400}
+#hpRow{padding:6px 14px;display:flex;align-items:center;gap:10px;font-size:14px}
+#hpBar{flex:1;height:16px;background:rgba(255,255,255,.15);border-radius:8px;overflow:hidden}
+#hpFill{height:100%;width:100%;background:#6EE0C0;transition:width .3s}
+#viewWrap{flex:1;position:relative;min-height:180px;margin:0 8px;border-radius:18px;overflow:hidden;background:#3A0D1E}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block}
+#msg{margin:6px 10px 0;padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.08);font-size:15px;font-weight:700;min-height:40px;line-height:1.4;text-align:center}
+#msg.alert{background:#FF5E5B;animation:blink .5s infinite alternate}
+#msg.hard{background:#6B7090}
+@keyframes blink{to{background:#C93A3A}}
+#ctrl{flex:none;height:min(30vh,210px);display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:10px;padding:8px 12px calc(6px + env(safe-area-inset-bottom))}
+.pb{border-radius:22px;background:#3A2A48;color:#fff;font-size:44px;font-weight:700;touch-action:none;display:flex;align-items:center;justify-content:center;flex-direction:column}
+.pb small{font-size:14px;font-weight:400;margin-top:2px}
+.pb.on{background:#5D4775;transform:scale(.97)}
+#fire{background:#FF5E5B;border-radius:999px;font-size:30px;align-self:center;aspect-ratio:1/1;width:100%;max-height:100%}
+#fire.on{background:#D93F3C}
+#fire.scrub{background:#FFD84A;color:#2A1530}
+#net{font-size:12px;color:#B79AB3;text-align:center;padding:2px 0 6px}
+#overlay{position:fixed;inset:0;background:rgba(30,14,34,.94);display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;gap:10px}
+#overlay.show{display:flex}
+#overlay h2{font-size:28px;margin:0}
+#overlay .big{font-size:64px;font-weight:700;color:#FFD84A;line-height:1}
+#overlay p{font-size:17px;color:#E7CFE3;line-height:1.6;margin:0}
+</style>
+</head>
+<body>
+<section id="join">
+  <h1>🦷 みんなでみがけ！<br>ミュータンス大作戦</h1>
+  <p>ニックネームを入れて参加しよう。大きな画面に、きみの歯と名前が出るよ。</p>
+  <input id="name" maxlength="6" placeholder="ニックネーム（6文字まで）" autocomplete="off">
+  <button id="joinBtn">参加する</button>
+  <p id="joinMsg"></p>
+</section>
+
+<section id="pad">
+  <div id="top">
+    <div id="seat">-</div>
+    <div id="who"><b id="myname"></b><small>大きな画面の番号を探そう</small></div>
+    <div id="score">0<small>点</small></div>
+  </div>
+  <div id="hpRow"><span>🦷 歯の元気</span><div id="hpBar"><div id="hpFill"></div></div><span id="hpNum">100%</span></div>
+  <div id="viewWrap"><canvas id="view"></canvas></div>
+  <div id="msg">先生がスタートするまで、ためしに動かしてみよう</div>
+  <div id="ctrl">
+    <button class="pb" id="L">◀<small>ひだり</small></button>
+    <button class="pb" id="R">▶<small>みぎ</small></button>
+    <button class="pb" id="fire">みがく<small>押しっぱなしで連射</small></button>
+  </div>
+  <div id="net">接続中…</div>
+</section>
+
+<div id="overlay"></div>
+
+<script src="vendor/peerjs.min.js"></script>
+<script src="net.js"></script>
+<script>
+(() => {
+const $ = (id) => document.getElementById(id);
+let pid = localStorage.getItem("mutans_pid");
+if (!pid) { pid = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).replace(/[^a-zA-Z0-9-]/g, ""); localStorage.setItem("mutans_pid", pid); }
+$("name").value = localStorage.getItem("mutans_name") || "";
+let lay = null, view = null, vT = 0, mySeat = -1;
+let link = null, joined = false, state = { l: false, r: false, f: false }, lastStuck = 0, myName = "";
+const __cnt = {};
+window.__pad = { get lay() { return lay; }, get seat() { return mySeat; }, get view() { return view; }, cnt: __cnt }; // テスト用
+
+function status(s) {
+  $("net").textContent = { ok: "🟢 つながっています", lost: "🔴 つなぎ直しています…", connecting: "🟡 つないでいます…", noroom: "🔴 部屋が見つかりません。先生の画面のQRを読み直してね" }[s] || s;
+  if (s === "noroom" && !joined) $("joinMsg").textContent = "部屋が見つかりません。先生の画面のQRコードを読み直してください。";
+}
+function onMsg(m) {
+  __cnt[m.t] = (__cnt[m.t] || 0) + 1;
+  if (m.t === "connected") { if (joined) link.send({ t: "join", name: myName }); return; }
+  if (m.t === "wait") { $("msg").textContent = "先生の画面が開くのを待っています…"; return; }
+  if (m.t === "full") {
+    const txt = m.why === "playing" ? "いまゲーム中です。次のゲームから参加できます。少し待って「参加する」をもう一度押してね。" : "満員（30人）です。ごめんね！";
+    if (!joined || $("seat").textContent === "-") { showJoin(); $("joinMsg").textContent = txt; }
+    return;
+  }
+  if (m.t === "lay") { lay = m; return; }
+  if (m.t === "v") { view = m; vT = performance.now(); return; }
+  if (m.t === "seat") { mySeat = m.seat - 1; $("seat").textContent = m.seat; $("seat").style.background = `hsl(${m.hue},85%,60%)`; $("myname").textContent = m.name; return; }
+  if (m.t === "hit") { if (navigator.vibrate) navigator.vibrate([60, 40, 60]); return; }
+  if (m.t === "st") {
+    const me = m.p[pid]; if (!me) return;
+    const [seat, hp, score, stuck, tartar] = me;
+    $("seat").textContent = seat; mySeat = seat - 1; $("score").firstChild.nodeValue = score;
+    $("hpFill").style.width = hp + "%"; $("hpNum").textContent = hp + "%";
+    $("hpFill").style.background = hp > 70 ? "#6EE0C0" : hp > 40 ? "#FFD84A" : "#FF5E5B";
+    const msg = $("msg"); msg.className = "";
+    $("fire").classList.toggle("scrub", stuck > 0);
+    $("fire").firstChild.nodeValue = stuck > 0 ? "連打！" : "みがく";
+    if (m.ph === "lobby") msg.textContent = "先生がスタートするまで、ためしに動かしてみよう";
+    else if (m.ph === "intro") msg.textContent = "もうすぐ始まるよ！ " + m.w;
+    else if (m.ph === "break") msg.textContent = "ステージクリア！ 大きな画面を見よう";
+    else if (m.ph === "dentist") msg.textContent = "🦷 歯医者さんタイム！ 歯石が取れたよ";
+    else if (m.ph === "result") msg.textContent = "ゲーム終了！ 大きな画面で結果を見よう";
+    else if (stuck > 0) { msg.textContent = `きみの歯に菌が${stuck}ぴき！「連打！」ボタンを連打してみがき落とせ！`; msg.className = "alert"; }
+    else if (tartar > 0) { msg.textContent = `歯石が${tartar}個…歯ブラシでは取れない。みんなで菌をたおして歯医者さんゲージをためよう`; msg.className = "hard"; }
+    else msg.textContent = (m.sh ? "🛡️ フッ素バリア中！ " : "") + `のこり${m.tl}秒　◀ ▶ でねらって、みがく！`;
+    if (stuck > lastStuck && navigator.vibrate) navigator.vibrate(80);
+    lastStuck = stuck;
+    if (m.ph !== "result") $("overlay").classList.remove("show");
+    return;
+  }
+  if (m.t === "result") {
+    const o = $("overlay");
+    o.innerHTML = `<h2>${m.win ? "🎉 クリア！" : "おつかれさま！"}</h2><p>きみの点数</p><div class="big">${m.score}点</div><p>クラスで ${m.rank}位 / ${m.of}人<br>歯の元気 ${m.hp}%　・　チームの点数 ${m.team}点</p><p style="margin-top:10px">今日から、寝る前の歯みがきもがんばろう！</p>`;
+    o.classList.add("show");
+  }
+}
+function showJoin() { $("join").style.display = "flex"; $("pad").style.display = "none"; }
+function startLink() { if (!link) link = Net.player(pid, onMsg, status); }
+startLink();
+
+$("joinBtn").onclick = () => {
+  myName = $("name").value.trim().slice(0, 6) || "なまえなし";
+  localStorage.setItem("mutans_name", myName);
+  joined = true; $("myname").textContent = myName;
+  $("join").style.display = "none"; $("pad").style.display = "flex"; $("joinMsg").textContent = "";
+  link.send({ t: "join", name: myName });
+};
+
+// ---------- ボタン ----------
+function send() { link && link.send({ t: "in", l: state.l, r: state.r, f: state.f }); }
+function bind(id, key, onDown) {
+  const el = $(id); const ids = new Set();
+  const down = (e) => { e.preventDefault(); ids.add(e.pointerId); try { el.setPointerCapture(e.pointerId); } catch {} if (!state[key]) { state[key] = true; el.classList.add("on"); send(); } if (onDown) onDown(); };
+  const up = (e) => { ids.delete(e.pointerId); if (!ids.size && state[key]) { state[key] = false; el.classList.remove("on"); send(); } };
+  el.addEventListener("pointerdown", down); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up); el.addEventListener("lostpointercapture", up);
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+bind("L", "l"); bind("R", "r");
+bind("fire", "f", () => link && link.send({ t: "b" }));
+// キーボードでも（パソコンでのテスト用）
+const KEYS = { ArrowLeft: "l", ArrowRight: "r", " ": "f", z: "f" };
+addEventListener("keydown", (e) => { const k = KEYS[e.key]; if (!k || e.repeat || !joined) return; e.preventDefault(); state[k] = true; if (k === "f") link.send({ t: "b" }); send(); });
+addEventListener("keyup", (e) => { const k = KEYS[e.key]; if (!k || !joined) return; state[k] = false; send(); });
+setInterval(() => { if (joined) send(); }, 1000);
+
+// ---------- 自分のまわりの映像 ----------
+const cv = $("view"), cx2 = cv.getContext("2d");
+function sizeCanvas() { const r = cv.getBoundingClientRect(); const d = Math.min(devicePixelRatio || 1, 2); if (cv.width !== Math.round(r.width * d) || cv.height !== Math.round(r.height * d)) { cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); } cx2.setTransform(d, 0, 0, d, 0, 0); return [r.width, r.height]; }
+function rrect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function germ(c, x, y, r, power, t) {
+  c.save(); c.translate(x, y); c.beginPath();
+  for (let i = 0; i <= 9; i++) { const a = i / 9 * Math.PI * 2; const rr = r + Math.sin(a * 3 + t * 5) * r * 0.12; i ? c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : c.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+  c.closePath(); c.fillStyle = power ? "#9B5DE5" : "#4CC36A"; c.fill(); c.lineWidth = 2; c.strokeStyle = "rgba(0,0,0,.35)"; c.stroke();
+  c.fillStyle = "#fff"; c.beginPath(); c.arc(-r * .35, -r * .1, r * .28, 0, 7); c.arc(r * .35, -r * .1, r * .28, 0, 7); c.fill();
+  c.fillStyle = "#111"; c.beginPath(); c.arc(-r * .32, -r * .05, r * .13, 0, 7); c.arc(r * .38, -r * .05, r * .13, 0, 7); c.fill();
+  c.strokeStyle = "#111"; c.lineWidth = Math.max(1.5, r * .12); c.beginPath(); c.moveTo(-r * .6, -r * .5); c.lineTo(-r * .15, -r * .32); c.moveTo(r * .6, -r * .5); c.lineTo(r * .15, -r * .32); c.stroke();
+  if (power) { c.fillStyle = "#FFD84A"; c.beginPath(); c.moveTo(-r * .5, -r * .85); c.lineTo(-r * .3, -r * 1.25); c.lineTo(0, -r * .95); c.lineTo(r * .3, -r * 1.25); c.lineTo(r * .5, -r * .85); c.closePath(); c.fill(); }
+  c.restore();
+}
+function frame() {
+  requestAnimationFrame(frame);
+  if ($("pad").style.display !== "flex") return;
+  const [CW, CH] = sizeCanvas(); const c = cx2; const now = performance.now();
+  c.fillStyle = "#3A0D1E"; c.fillRect(0, 0, CW, CH);
+  if (!lay || mySeat < 0 || !lay.seats[mySeat]) { c.fillStyle = "#E7CFE3"; c.font = "700 16px sans-serif"; c.textAlign = "center"; c.fillText("大きな画面とつながるのを待っています…", CW / 2, CH / 2); return; }
+  const S = lay.seats[mySeat]; const a0 = S[0] / 1000, ws = Math.abs(S[1] / 1000), T = lay.T / 1000;
+  const win = Math.max(ws * 2.6, 0.3);
+  const sc = Math.min(CW / (2 * Math.sin(Math.min(win, 1.4)) * 0.92), CH / 0.62);
+  const rot = Math.PI / 2 - a0, cr = Math.cos(rot), sr = Math.sin(rot);
+  const ox = CW / 2, oy = CH - (1 + T * 0.9) * sc;
+  const P = (x, y) => [ox + (x * cr - y * sr) * sc, oy + (x * sr + y * cr) * sc];
+  const dt = Math.min(0.15, (now - vT) / 1000);
+  // 口の中
+  const g0 = c.createRadialGradient(ox, oy, sc * 0.1, ox, oy, sc * 1.25); g0.addColorStop(0, "#3A0D1E"); g0.addColorStop(0.72, "#7A1E3A"); g0.addColorStop(1, "#2A0C1C");
+  c.fillStyle = g0; c.fillRect(0, 0, CW, CH);
+  // 歯ぐき
+  const shield = view && view.sd;
+  c.lineCap = "round"; c.lineWidth = T * 1.25 * sc; c.strokeStyle = shield ? "#9FD3FF" : "#F2A3B3";
+  const up = lay.seats.filter((x) => x[1] > 0), lo = lay.seats.filter((x) => x[1] < 0);
+  [up, lo].forEach((list) => { if (!list.length) return; const f = list[0], l = list[list.length - 1]; const a1 = f[0] / 1000 - f[1] / 1000 * 0.6, a2 = l[0] / 1000 + l[1] / 1000 * 0.6; c.beginPath(); c.arc(ox, oy, sc, Math.min(a1, a2) + rot, Math.max(a1, a2) + rot); c.stroke(); });
+  const ts = {}; if (view) view.ts.forEach((x) => (ts[x[0]] = x));
+  // 歯
+  lay.seats.forEach((st, j) => {
+    const b = st[0] / 1000; const [x, y] = P(Math.cos(b), Math.sin(b));
+    if (x < -80 || x > CW + 80 || y < -80 || y > CH + 80) return;
+    const info = ts[j] || [j, 100, [], 0, 0, 1]; const hp = info[1];
+    const tw = T * sc, th = T * 1.15 * sc;
+    c.save(); c.translate(x, y); c.rotate(b + rot + Math.PI / 2);
+    c.fillStyle = hp > 70 ? "#FFFFFF" : hp > 40 ? "#FFF1A8" : hp > 15 ? "#D9A066" : "#7A4A2A";
+    c.strokeStyle = j === mySeat ? "#FFD84A" : `hsl(${st[2]},85%,60%)`; c.lineWidth = j === mySeat ? 6 : 3;
+    rrect(c, -tw / 2, -th / 2, tw, th, tw * 0.3); c.fill(); c.stroke();
+    if (hp <= 15) { c.fillStyle = "#2A1208"; c.beginPath(); c.ellipse(0, 0, tw * .18, th * .16, 0, 0, 7); c.fill(); }
+    for (let k = 0; k < info[3]; k++) { c.fillStyle = "#9AA0A6"; c.beginPath(); c.arc(-tw * .36 + k * tw * .18, -th * .42, tw * .13, 0, 7); c.fill(); }
+    c.restore();
+    c.fillStyle = hp > 15 ? "#2A1530" : "#fff"; c.font = `700 ${Math.round(tw * .42)}px sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(j + 1), x, y);
+    // ついている菌
+    info[2].forEach((code, k) => {
+      const a = b + (k - (info[2].length - 1) / 2) * 0.05 * Math.max(1, 0.3 / win); const [gx, gy] = P(Math.cos(a) * (1 - T * 0.8), Math.sin(a) * (1 - T * 0.8));
+      germ(c, gx, gy, (code >= 20 ? 0.04 : 0.03) * sc, code >= 20, now / 300 + k);
+    });
+    // 歯ブラシ砲
+    const sa = b + (info[4] / 1000) * (st[1] / 1000); const [px, py] = P(Math.cos(sa) * (1 - T * 1.05), Math.sin(sa) * (1 - T * 1.05));
+    const me = j === mySeat; const pr = T * sc * (me ? 0.34 : 0.26);
+    c.save(); c.translate(px, py); c.rotate(sa + rot + Math.PI);
+    c.fillStyle = `hsl(${st[2]},85%,60%)`; c.beginPath(); c.arc(0, 0, pr, 0, 7); c.fill();
+    if (me) { c.lineWidth = 3; c.strokeStyle = "#fff"; c.stroke(); }
+    c.fillStyle = "#fff"; c.beginPath(); c.moveTo(pr * 1.5, 0); c.lineTo(pr * .5, -pr * .5); c.lineTo(pr * .5, pr * .5); c.closePath(); c.fill();
+    c.restore();
+    if (me) { const [lx, ly] = P(Math.cos(b) * (1 + T * 0.9), Math.sin(b) * (1 + T * 0.9)); c.fillStyle = "#FFD84A"; c.font = "700 14px sans-serif"; c.fillText("▲ きみの歯", lx, Math.min(ly, CH - 10)); }
+  });
+  if (view) {
+    const mv = (e) => P(e[0] / 1000 + e[2] / 1000 * dt, e[1] / 1000 + e[3] / 1000 * dt);
+    view.u.forEach((e) => { const [x, y] = mv(e); const h = 0.022 * sc; c.fillStyle = "#fff"; rrect(c, x - h, y - h, h * 2, h * 2, h * .3); c.fill(); });
+    view.st.forEach((e) => { const [x, y] = mv(e); const r = 0.038 * sc; c.save(); c.translate(x, y); c.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2; const rr = i % 2 ? r * .45 : r; c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } c.closePath(); c.fillStyle = "#FFD84A"; c.fill(); c.restore(); });
+    view.g.forEach((e, k) => { const [x, y] = mv(e); germ(c, x, y, (e[4] ? 0.04 : 0.028) * sc, !!e[4], now / 300 + k); });
+    view.s.forEach((e) => { const x0 = e[0] / 1000 + e[2] / 1000 * dt, y0 = e[1] / 1000 + e[3] / 1000 * dt; if (Math.hypot(x0, y0) < 0.05) return; const [x, y] = P(x0, y0); c.beginPath(); c.arc(x, y, Math.max(4, 0.014 * sc), 0, 7); c.fillStyle = "rgba(255,255,255,.92)"; c.fill(); c.lineWidth = 2.5; c.strokeStyle = `hsl(${e[4]},85%,60%)`; c.stroke(); });
+    if (view.b) { c.fillStyle = "rgba(0,0,0,.45)"; rrect(c, 10, 8, CW - 20, 30, 10); c.fill(); c.fillStyle = "#FF5E5B"; rrect(c, 14, 12, (CW - 28) * view.b[1] / 100, 22, 8); c.fill(); c.fillStyle = "#fff"; c.font = "700 14px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(`↑ 口のまん中に 歯垢キング（のこり${view.b[1]}%）`, CW / 2, 23); }
+  }
+  if (shield) { c.fillStyle = "#9FD3FF"; c.font = "700 15px sans-serif"; c.textAlign = "left"; c.textBaseline = "top"; c.fillText("🛡️ フッ素バリア中", 12, view && view.b ? 44 : 10); }
+}
+requestAnimationFrame(frame);
+
+document.addEventListener("visibilitychange", () => { if (document.hidden) { state = { l: false, r: false, f: false }; send(); } });
+})();
+</script>
+</body>
+</html>
